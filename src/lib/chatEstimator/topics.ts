@@ -414,7 +414,7 @@ export const TOPICS: Topic[] = [
   {
     id: 'interior_stories',
     priority: 23.3,
-    relevant: (c) => (c.projectType === 'interior' || c.projectType === 'both') && c.interiorScope === 'whole_house' && !c.stories && !c.unitDwelling && !isCommercialLike(c) && c.propertyType !== 'multi_unit' && !isNarrowInteriorJob(c),
+    relevant: (c) => (c.projectType === 'interior' || c.projectType === 'both') && c.interiorScope === 'whole_house' && !c.stories && !isCommercialLike(c) && c.propertyType !== 'multi_unit' && !isNarrowInteriorJob(c),
     alreadyAnswered: (c) => !!c.stories,
     ask: (c) => pick(["Is it a one-story place, or two?", "One level, or two stories?"], seed(c)),
     clarify: () => "A two-story home means a stairwell to paint too — tall walls, and usually a railing — which is more work than the same square footage on one level.",

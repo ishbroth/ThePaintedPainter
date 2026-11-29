@@ -150,16 +150,8 @@ export function parseCabinetCondition(text: string, answering: boolean): 'good' 
   return null;
 }
 
-/**
- * What the customer QUOTES as an example is not what they are answering: 'a question like "1 standard, 1 walk in, 4 coat closets" is easy to understand' says nothing about their
- * closets. Quoted text, "answers like...", "such as..." and "for example..." are left out before anything is read.
- */
-export function stripExamples(text: string): string {
-  return text
-    .replace(/"[^"]{1,200}"|\u201c[^\u201d]{1,200}\u201d/g, ' ')
-    .replace(/\b(?:answers?|replies|responses?|something|things?|words?|phrases?)\s+like\b[^.?!]*/gi, ' ')
-    .replace(/\b(?:such as|for example|for instance|e\.g\.)\s[^.?!]*/gi, ' ');
-}
+/** What the customer types is the answer, quoted or not: "1 standard, 1 walk in, 4 coat closets" is read as said. */
+export const stripExamples = (text: string): string => text;
 
 export interface ClosetKindsReading { kinds: { reach?: number; small?: number; walkin?: number; large?: number }; typed: boolean; /** "a mix of sizes" with no numbers */ mix?: boolean }
 
@@ -184,6 +176,11 @@ export function parseClosetKinds(text: string): ClosetKindsReading | null {
       return ' ';
     });
   };
+  // "a big one in the bedroom and 2 sort of small ones in the hall": sizes said about "ones", with words in between
+  const SOFT = '(?:(?:sort|kind) of |fairly |pretty |really |rather |a bit |somewhat |very )?';
+  take('walkin', new RegExp('\\b' + CLOSET_N + '\\s+' + SOFT + '(?:big|large|huge|roomy|spacious|oversized|bigger|larger)\\s+(?:ones?|closets?)\\b', 'g'), true);
+  take('small', new RegExp('\\b' + CLOSET_N + '\\s+' + SOFT + '(?:small|tiny|little|narrow|shallow|smaller)\\s+(?:ones?|closets?)\\b', 'g'), true);
+  take('reach', new RegExp('\\b' + CLOSET_N + '\\s+' + SOFT + '(?:standard|regular|normal|average|medium|typical|ordinary|mid[\\s-]?sized?)\\s+(?:ones?|closets?)\\b', 'g'), true);
   take('large', new RegExp('(?:\\b' + CLOSET_N + '\\s+)?(?:(?:large|big|huge|oversized|giant|master)\\s+walk[\\s-]?ins?(?:\\s+closets?)?|dressing[\\s-]?rooms?)', 'g'), true);
   take('walkin', new RegExp('(?:\\b' + CLOSET_N + '\\s+)?walk[\\s-]?ins?(?:\\s+closets?)?', 'g'), true);
   take('small', new RegExp('(?:\\b' + CLOSET_N + '\\s+)?(?:(?:coat|linen|pantry|broom|utility|hall(?:way)?|small|tiny|little|shallow|storage|entry)\\s+closets?|pantr(?:y|ies))', 'g'), true);
@@ -191,6 +188,8 @@ export function parseClosetKinds(text: string): ClosetKindsReading | null {
   // "1 standard, 1 walk in, 4 coat closets": a standard one said without the word closet
   take('reach', new RegExp('\\b' + CLOSET_N + '\\s+(?:standard|regular|normal|average|reach[\\s-]?in|typical)\\b(?!\\s+(?:doors?|rooms?))', 'g'), true);
   take('small', new RegExp('\\b' + CLOSET_N + '\\s+(?:small|tiny|little|coat|linen|pantry)\\b(?!\\s+(?:doors?|rooms?))', 'g'), true);
+  // "one large and two tiny ones": a size with no noun after it, once the named kinds are out of the way
+  take('walkin', new RegExp('\\b' + CLOSET_N + '\\s+(?:big|large|huge|roomy|spacious|oversized)\\b(?!\\s+(?:doors?|rooms?|windows?))', 'g'), true);
   take('reach', new RegExp('\\b' + CLOSET_N + '\\s+closets?\\b', 'g'), false);
   return Object.keys(kinds).length > 0 ? { kinds, typed } : null;
 }

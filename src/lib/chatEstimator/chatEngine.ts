@@ -835,11 +835,6 @@ async function processMessage(state: ChatState, trimmed: string, customerId?: st
       Object.assign(ctxWithExplicit, { interiorWalls: 'yes', interiorCeilings: 'yes', interiorTrim: 'yes', interiorDoors: 'some', doorsIncluded: true, surfacesAddressed: true });
     }
   }
-  // An apartment, condo or unit is one level: nothing to ask about stories
-  if (!state.ctx.unitDwelling && /\b(?:apartment|apt\.?|condo(?:minium)?|studio|the unit|my unit|rental unit)\b/i.test(trimmed)) {
-    ctxWithExplicit.unitDwelling = true;
-    if (!ctxWithExplicit.stories && !state.ctx.stories) ctxWithExplicit.stories = 1;
-  }
   // "no kitchen cabinets" / "without the closets" in the first message (or any message) is an answer, not something to ask about later
   {
     const out = /\b(?:no|not|without|skip|exclud\w+|don'?t (?:need|want|have)|except(?: for)?)\b[^.,;]{0,14}\b(?:kitchen |bathroom |bath )?(?:cabinets?|cabinetry|vanit(?:y|ies))\b/i.test(trimmed);

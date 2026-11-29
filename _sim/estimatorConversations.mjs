@@ -18449,9 +18449,7 @@ function parseCabinetCondition(text, answering) {
   if (answering && /\b(?:good (?:shape|condition)|great (?:shape|condition)|fine|smooth|no (?:damage|issues?|problems?|chips?)|pretty good|decent|like new|clean|nothing)\b/.test(t2)) return "good";
   return null;
 }
-function stripExamples(text) {
-  return text.replace(/"[^"]{1,200}"|\u201c[^\u201d]{1,200}\u201d/g, " ").replace(/\b(?:answers?|replies|responses?|something|things?|words?|phrases?)\s+like\b[^.?!]*/gi, " ").replace(/\b(?:such as|for example|for instance|e\.g\.)\s[^.?!]*/gi, " ");
-}
+var stripExamples = (text) => text;
 var CLOSET_N = "(\\d{1,2}|an?|one|two|three|four|five|six|seven|eight|nine|ten|a couple of|couple of|couple)";
 var CLOSET_NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, couple: 2, "couple of": 2, "a couple of": 2 };
 function parseClosetKinds(text) {
@@ -18467,12 +18465,17 @@ function parseClosetKinds(text) {
       return " ";
     });
   };
+  const SOFT = "(?:(?:sort|kind) of |fairly |pretty |really |rather |a bit |somewhat |very )?";
+  take("walkin", new RegExp("\\b" + CLOSET_N + "\\s+" + SOFT + "(?:big|large|huge|roomy|spacious|oversized|bigger|larger)\\s+(?:ones?|closets?)\\b", "g"), true);
+  take("small", new RegExp("\\b" + CLOSET_N + "\\s+" + SOFT + "(?:small|tiny|little|narrow|shallow|smaller)\\s+(?:ones?|closets?)\\b", "g"), true);
+  take("reach", new RegExp("\\b" + CLOSET_N + "\\s+" + SOFT + "(?:standard|regular|normal|average|medium|typical|ordinary|mid[\\s-]?sized?)\\s+(?:ones?|closets?)\\b", "g"), true);
   take("large", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:(?:large|big|huge|oversized|giant|master)\\s+walk[\\s-]?ins?(?:\\s+closets?)?|dressing[\\s-]?rooms?)", "g"), true);
   take("walkin", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?walk[\\s-]?ins?(?:\\s+closets?)?", "g"), true);
   take("small", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:(?:coat|linen|pantry|broom|utility|hall(?:way)?|small|tiny|little|shallow|storage|entry)\\s+closets?|pantr(?:y|ies))", "g"), true);
   take("reach", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:standard|regular|normal|average|bedroom|reach[\\s-]?in|typical|ordinary)\\s+closets?", "g"), true);
   take("reach", new RegExp("\\b" + CLOSET_N + "\\s+(?:standard|regular|normal|average|reach[\\s-]?in|typical)\\b(?!\\s+(?:doors?|rooms?))", "g"), true);
   take("small", new RegExp("\\b" + CLOSET_N + "\\s+(?:small|tiny|little|coat|linen|pantry)\\b(?!\\s+(?:doors?|rooms?))", "g"), true);
+  take("walkin", new RegExp("\\b" + CLOSET_N + "\\s+(?:big|large|huge|roomy|spacious|oversized)\\b(?!\\s+(?:doors?|rooms?|windows?))", "g"), true);
   take("reach", new RegExp("\\b" + CLOSET_N + "\\s+closets?\\b", "g"), false);
   return Object.keys(kinds).length > 0 ? { kinds, typed } : null;
 }
@@ -23252,7 +23255,7 @@ var TOPICS = [
   {
     id: "interior_stories",
     priority: 23.3,
-    relevant: (c2) => (c2.projectType === "interior" || c2.projectType === "both") && c2.interiorScope === "whole_house" && !c2.stories && !c2.unitDwelling && !isCommercialLike(c2) && c2.propertyType !== "multi_unit" && !isNarrowInteriorJob(c2),
+    relevant: (c2) => (c2.projectType === "interior" || c2.projectType === "both") && c2.interiorScope === "whole_house" && !c2.stories && !isCommercialLike(c2) && c2.propertyType !== "multi_unit" && !isNarrowInteriorJob(c2),
     alreadyAnswered: (c2) => !!c2.stories,
     ask: (c2) => pick2(["Is it a one-story place, or two?", "One level, or two stories?"], seed(c2)),
     clarify: () => "A two-story home means a stairwell to paint too \u2014 tall walls, and usually a railing \u2014 which is more work than the same square footage on one level.",
@@ -26281,10 +26284,6 @@ async function processMessage(state, trimmed, customerId) {
       Object.assign(ctxWithExplicit, { interiorWalls: "yes", interiorCeilings: "yes", interiorTrim: "yes", interiorDoors: "some", doorsIncluded: true, surfacesAddressed: true });
     }
   }
-  if (!state.ctx.unitDwelling && /\b(?:apartment|apt\.?|condo(?:minium)?|studio|the unit|my unit|rental unit)\b/i.test(trimmed)) {
-    ctxWithExplicit.unitDwelling = true;
-    if (!ctxWithExplicit.stories && !state.ctx.stories) ctxWithExplicit.stories = 1;
-  }
   {
     const out = /\b(?:no|not|without|skip|exclud\w+|don'?t (?:need|want|have)|except(?: for)?)\b[^.,;]{0,14}\b(?:kitchen |bathroom |bath )?(?:cabinets?|cabinetry|vanit(?:y|ies))\b/i.test(trimmed);
     if (out && state.ctx.cabinets === "none") {
@@ -28299,7 +28298,8 @@ async function dismissAt(setup, topicWords, dismissal = "doesnt matter just want
     const b = bot.toLowerCase();
     if (/assuming/.test(b)) return "no dining just living room and kitchen/dinette, hallway, beds and baths";
     if (/when you say trim|what all does that cover|what does it include/.test(b)) return "trim covers baseboards and doors";
-    if (/closets/.test(b) && /how many of each|a mix, got it/.test(b)) return "2 standard and 1 small";
+    if (/one story|one-story|one level|how many stories|two stories|what floor/.test(b)) return "one story";
+    if (/closets/.test(b) && /how many of each|a mix, got it/.test(b)) return "1 standard, 1 walk in, 4 coat closets";
     if (/how many closets/.test(b)) return "a mix of sizes";
     if (/closets/.test(b) && /inside|painted too|included/.test(b)) return "yes";
     if (/single shelf|shelving system|shelves \(and rods\)|shelving that gets painted/.test(b)) return "a single shelf";
@@ -28321,7 +28321,7 @@ async function dismissAt(setup, topicWords, dismissal = "doesnt matter just want
   };
   let st2 = (await play(["a 1500 sq ft 2 bedroom 2 bathroom apartment, all ceilings, walls, trim and doors, no kitchen cabinets"])).state;
   const firstBot = st2.history[st2.history.length - 1].text;
-  check('apartment: no "one story or two?" question', !/one-story|one level, or two|two stories/i.test(firstBot) && st2.ctx.unitDwelling === true && st2.ctx.stories === 1, firstBot);
+  check("apartment: the stories question is still asked (an apartment can be on any floor of a building)", /one story|one-story|one level|how many stories|two stories|what floor/i.test(firstBot), firstBot);
   check('apartment: "walls, ceilings, trim and doors" up front is the whole scope (surfaces not asked)', st2.ctx.surfacesAddressed === true && st2.ctx.interiorCeilings === "yes" && st2.ctx.interiorTrim === "yes" && st2.ctx.interiorDoors !== "none" && !/which surfaces/i.test(firstBot), firstBot);
   let sawMix = false;
   let quoted = false;
@@ -28332,12 +28332,11 @@ async function dismissAt(setup, topicWords, dismissal = "doesnt matter just want
       sawMix = true;
     } else if (/a mix, got it/i.test(last) && !quoted) {
       quoted = true;
-      reply = 'this is a dumb question if you cannot understand answers like "mix" or "1 standard, 1 walk in, 4 coat closets"';
     }
     st2 = (await play([reply], [], st2)).state;
     if (quoted && st2.ctx.closetKinds && !st2.ctx.closetKinds.small && closetOf(st2) === 0) break;
   }
-  check('closets: a quoted example ("1 standard, 1 walk in, 4 coat closets") is not taken as the answer', !quoted || !st2.ctx.closetKinds || closetOf(st2) <= 3, JSON.stringify(st2.ctx.closetKinds));
+  check('closets: "1 standard, 1 walk in, 4 coat closets" is read as said: 6 closets of three kinds', closetOf(st2) === 6 && st2.ctx.closetKinds?.reach === 1 && st2.ctx.closetKinds?.walkin === 1 && st2.ctx.closetKinds?.small === 4, JSON.stringify(st2.ctx.closetKinds));
   for (let i2 = 0; i2 < 50 && !st2.finalEstimate; i2++) {
     const last = st2.history[st2.history.length - 1].text;
     st2 = (await play([answerFor(last)], [], st2)).state;
@@ -28347,7 +28346,7 @@ async function dismissAt(setup, topicWords, dismissal = "doesnt matter just want
   check("apartment: it ends in a price", !!est, st2.history[st2.history.length - 1].text);
   check("apartment: the kitchen cabinets were ruled out up front, so never asked about", !/kitchen cabinets|cabinets part of this/i.test(botText) && st2.ctx.cabinets === "none", botText.match(/kitchen cabinets[^.?]*/i)?.[0] ?? "");
   check('apartment: "no dining just living room..." drops the dining room and the laundry room', st2.ctx.excludedRooms.includes("dining_room") && st2.ctx.excludedRooms.includes("laundry"), JSON.stringify(st2.ctx.excludedRooms));
-  check('apartment: "a mix of sizes" gets a follow-up for the breakdown, then the closets are counted', /how many of each/i.test(botText) && closetOf(st2) === 3, JSON.stringify(st2.ctx.closetKinds));
+  check('apartment: "a mix of sizes" gets a follow-up for the breakdown, then the closets are counted', /how many of each/i.test(botText) && closetOf(st2) === 6, JSON.stringify(st2.ctx.closetKinds));
   check("apartment: the closet shelving is a single shelf, not a material question", st2.ctx.closetShelving === "single" && !/wire shelving|wood shelves/i.test(botText), String(st2.ctx.closetShelving));
   check("apartment: both sides of the doors is not asked in a whole-place job", !/both sides of each door|both faces of the doors/i.test(botText), botText.match(/both sides of each door[^.?]*/i)?.[0] ?? "");
   check('apartment: "all the trim is painted" covers the doors too, so the finish is never asked twice', (botText.match(/painted before|already painted|been painted before/gi) ?? []).length <= 1 && st2.ctx.trimFinish === "painted" && st2.ctx.doorFinish === "painted", JSON.stringify([st2.ctx.trimFinish, st2.ctx.doorFinish]));

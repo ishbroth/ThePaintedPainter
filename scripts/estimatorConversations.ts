@@ -1195,7 +1195,7 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// A real customer's conversation: a 1,500 sq ft 2 bed 2 bath apartment, everything painted. No stories question, no cabinet question, no repeated
+// A real customer's conversation: a 1,500 sq ft 2 bed 2 bath apartment, everything painted. The stories question is asked, no cabinet question, no repeated
 // questions, the closets asked about by kind (and "a mix" followed up), the ceilings asked about, and a price that matches published figures.
 // ---------------------------------------------------------------------------------------------------------------------------------
 {
@@ -1203,7 +1203,8 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
     const b = bot.toLowerCase();
     if (/assuming/.test(b)) return 'no dining just living room and kitchen/dinette, hallway, beds and baths';
     if (/when you say trim|what all does that cover|what does it include/.test(b)) return 'trim covers baseboards and doors';
-    if (/closets/.test(b) && /how many of each|a mix, got it/.test(b)) return '2 standard and 1 small';
+    if (/one story|one-story|one level|how many stories|two stories|what floor/.test(b)) return 'one story';
+    if (/closets/.test(b) && /how many of each|a mix, got it/.test(b)) return '1 standard, 1 walk in, 4 coat closets';
     if (/how many closets/.test(b)) return 'a mix of sizes';
     if (/closets/.test(b) && /inside|painted too|included/.test(b)) return 'yes';
     if (/single shelf|shelving system|shelves \(and rods\)|shelving that gets painted/.test(b)) return 'a single shelf';
@@ -1225,7 +1226,7 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
   };
   let st = (await play(['a 1500 sq ft 2 bedroom 2 bathroom apartment, all ceilings, walls, trim and doors, no kitchen cabinets'])).state;
   const firstBot = st.history[st.history.length - 1].text;
-  check('apartment: no "one story or two?" question', !/one-story|one level, or two|two stories/i.test(firstBot) && st.ctx.unitDwelling === true && st.ctx.stories === 1, firstBot);
+  check('apartment: the stories question is still asked (an apartment can be on any floor of a building)', /one story|one-story|one level|how many stories|two stories|what floor/i.test(firstBot), firstBot);
   check('apartment: "walls, ceilings, trim and doors" up front is the whole scope (surfaces not asked)', st.ctx.surfacesAddressed === true && st.ctx.interiorCeilings === 'yes' && st.ctx.interiorTrim === 'yes' && st.ctx.interiorDoors !== 'none' && !/which surfaces/i.test(firstBot), firstBot);
   // a long complaint that quotes an example answer: the example is not the customer's answer
   let sawMix = false;
@@ -1234,12 +1235,12 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
     const last = st.history[st.history.length - 1].text;
     let reply = answerFor(last);
     if (/how many closets/i.test(last) && !sawMix) { sawMix = true; }
-    else if (/a mix, got it/i.test(last) && !quoted) { quoted = true; reply = 'this is a dumb question if you cannot understand answers like "mix" or "1 standard, 1 walk in, 4 coat closets"'; }
+    else if (/a mix, got it/i.test(last) && !quoted) { quoted = true; }
     st = (await play([reply], [], st)).state;
     if (quoted && st.ctx.closetKinds && !st.ctx.closetKinds.small && closetOf(st) === 0) break;
   }
   function closetOf(x: ChatState) { const k = x.ctx.closetKinds; return k ? (k.reach ?? 0) + (k.small ?? 0) + (k.walkin ?? 0) + (k.large ?? 0) : 0; }
-  check('closets: a quoted example ("1 standard, 1 walk in, 4 coat closets") is not taken as the answer', !quoted || !st.ctx.closetKinds || closetOf(st) <= 3, JSON.stringify(st.ctx.closetKinds));
+  check('closets: "1 standard, 1 walk in, 4 coat closets" is read as said: 6 closets of three kinds', closetOf(st) === 6 && st.ctx.closetKinds?.reach === 1 && st.ctx.closetKinds?.walkin === 1 && st.ctx.closetKinds?.small === 4, JSON.stringify(st.ctx.closetKinds));
   for (let i = 0; i < 50 && !st.finalEstimate; i++) {
     const last = st.history[st.history.length - 1].text;
     st = (await play([answerFor(last)], [], st)).state;
@@ -1249,7 +1250,7 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
   check('apartment: it ends in a price', !!est, st.history[st.history.length - 1].text);
   check('apartment: the kitchen cabinets were ruled out up front, so never asked about', !/kitchen cabinets|cabinets part of this/i.test(botText) && st.ctx.cabinets === 'none', botText.match(/kitchen cabinets[^.?]*/i)?.[0] ?? '');
   check('apartment: "no dining just living room..." drops the dining room and the laundry room', st.ctx.excludedRooms.includes('dining_room') && st.ctx.excludedRooms.includes('laundry'), JSON.stringify(st.ctx.excludedRooms));
-  check('apartment: "a mix of sizes" gets a follow-up for the breakdown, then the closets are counted', /how many of each/i.test(botText) && closetOf(st) === 3, JSON.stringify(st.ctx.closetKinds));
+  check('apartment: "a mix of sizes" gets a follow-up for the breakdown, then the closets are counted', /how many of each/i.test(botText) && closetOf(st) === 6, JSON.stringify(st.ctx.closetKinds));
   check('apartment: the closet shelving is a single shelf, not a material question', st.ctx.closetShelving === 'single' && !/wire shelving|wood shelves/i.test(botText), String(st.ctx.closetShelving));
   check('apartment: both sides of the doors is not asked in a whole-place job', !/both sides of each door|both faces of the doors/i.test(botText), botText.match(/both sides of each door[^.?]*/i)?.[0] ?? '');
   check('apartment: "all the trim is painted" covers the doors too, so the finish is never asked twice', (botText.match(/painted before|already painted|been painted before/gi) ?? []).length <= 1 && st.ctx.trimFinish === 'painted' && st.ctx.doorFinish === 'painted', JSON.stringify([st.ctx.trimFinish, st.ctx.doorFinish]));
