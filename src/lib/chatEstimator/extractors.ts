@@ -254,6 +254,8 @@ export function extractTrimDoorFinish(text: string, answering: boolean): { trim:
     else if (/^\s*(?:no|nope|nah|not painted|not sure|i don'?t know|dont know|unsure|no idea|not really)\b/.test(t)) general = 'stained';
   }
   if (general) { out.trim = out.trim ?? general; out.door = out.door ?? general; }
+  // "yes all the trim is painted": the doors are part of the trim in this job, so "all" covers them too
+  if (answering && out.trim && !out.door && /\b(?:all|every|everything|whole|all of it)\b/.test(text.toLowerCase())) out.door = out.trim;
   return out;
 }
 
@@ -319,7 +321,8 @@ export function extractColorScope(text: string): {
   const excludeStaying = t.match(
     /\b(\d+|one|two|three|four|five|six)\s+(?:bed)?rooms?\s+(?:is|are)?\s*(?:staying|stay|keeping|remaining)\s+(?:the\s+)?(?:same|original)/,
   );
-  const excludeExcept = t.match(/\bexcept\s+(\d+|one|two|three|four|five|six)\s+(?:bed)?rooms?\b/);
+  // ("except 2 bedrooms" in an answer about ceiling height is about the ceilings, not the color)
+  const excludeExcept = /\bceilings?\b|\bheight\b|\bhigher\b|\btaller?\b|\bvaul?ted\b/.test(t) && !/\bcolou?rs?\b|\bpaint(?:ed)?\b/.test(t) ? null : t.match(/\bexcept\s+(\d+|one|two|three|four|five|six)\s+(?:bed)?rooms?\b/);
   const excludeMatch = excludeStaying ?? excludeExcept;
   if (excludeMatch) {
     const n = parseIntLoose(excludeMatch[1]);

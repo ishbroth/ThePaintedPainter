@@ -128,10 +128,16 @@ export interface EstimatorContext {
   cabinetCondition?: 'good' | 'grain' | 'worn';
   /** How many closets of each kind: standard bedroom reach-ins, small coat/linen/pantry closets, walk-ins, large walk-ins or dressing rooms. */
   closetKinds?: { reach?: number; small?: number; walkin?: number; large?: number };
+  /** The customer said the closets are "a mix of sizes" without saying how many of each: the count question asks for the breakdown, not the same question again. */
+  closetMix?: boolean;
+  /** The place is an apartment, condo or unit: one level, so there is no "one story or two?". */
+  unitDwelling?: boolean;
   /** The floor area of the rooms being painted, all together ("the bedrooms together are 600 sq ft"), when only some rooms are in the job: sizes those rooms instead of the template ones. */
   selectedRoomsSqft?: number;
   /** Rooms with ceilings that differ from the rest ("vaulted in one bedroom, standard in the other"): the room's key to what is different about it. */
-  roomTraits?: Record<string, { vaulted?: boolean }>;
+  roomTraits?: Record<string, { vaulted?: boolean; tall?: boolean }>;
+  /** Some rooms have higher ceilings and how high has been said (until then the bot asks about those rooms). */
+  tallHeightKnown?: boolean;
   /** Chair rail (the horizontal moulding halfway up a wall): no, yes. */
   chairRail: string;
   chairRailLinearFeet: number | null;

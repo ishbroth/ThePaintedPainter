@@ -8,7 +8,7 @@
 
 import type { EstimatorContext } from '../types';
 import { extractCeilingHeight } from './extractors';
-import { closetKindsTotal, closetTypeOf, describeClosetKinds, parseClosetKinds, detectItems, itemsPhrase, mentionsGenericFurniture, parseCabinetCondition, parseCabinetStyle, parseChairKind, parseFurnitureFinish, saysItemsOnly, CABINET_CONDITION_LABEL, CABINET_STYLE_LABEL, CHAIR_KIND_LABEL } from './items';
+import { stripExamples, closetKindsTotal, closetTypeOf, describeClosetKinds, parseClosetKinds, detectItems, itemsPhrase, mentionsGenericFurniture, parseCabinetCondition, parseCabinetStyle, parseChairKind, parseFurnitureFinish, saysItemsOnly, CABINET_CONDITION_LABEL, CABINET_STYLE_LABEL, CHAIR_KIND_LABEL } from './items';
 
 const NUMBER_WORDS: Record<string, number> = {
   a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
@@ -423,10 +423,19 @@ export function extractDetails(text: string, ctx: EstimatorContext, askedId: str
     patch.closetShelving = 'none';
     patch.extAnswered = [...new Set([...(patch.extAnswered ?? ctx.extAnswered ?? []), 'closet_shelves'])];
   }
+  // "shelves" / "a single shelf" / "a shelving system" said about closets: what kind of shelving is painted
+  if ((ctx.closets !== 'none' || /\bclosets?\b/.test(t)) && ctx.closetShelving === 'none' && !patch.closetShelving) {
+    const body = stripExamples(text).toLowerCase();
+    if (/\b(?:shelving (?:system|unit)s?|built[\s-]?in shel\w+|several shelves|multiple shelves|shelf units?)\b/.test(body)) patch.closetShelving = 'built_in';
+    else if (/\b(?:single|one|a|the|each)\s+shelf\b|\bshelf (?:and|&) rod\b|\b(?:closet )?shel(?:f|ves)\b/.test(body) && !/\b(?:not|no|without|skip|neither|don'?t)\b[^.;]{0,25}\bshel/.test(body)) patch.closetShelving = 'single';
+    if (patch.closetShelving) patch.extAnswered = [...new Set([...(patch.extAnswered ?? ctx.extAnswered ?? []), 'closet_shelves'])];
+  }
   // which kinds of closets, said anywhere ("a walk-in and two coat closets"): standard, small, walk-in and large ones are different amounts of work
   if (!ctx.closetKinds && askedId !== 'closet_count' && (ctx.closets !== 'none' || /\bclosets?\b|\bpantry\b|\bwalk[\s-]?in/.test(t))) {
     const read = parseClosetKinds(text);
-    if (read && read.typed) {
+    if (read?.mix && !closetKindsTotal(read.kinds)) {
+      patch.closetMix = true;
+    } else if (read && read.typed) {
       const total = closetKindsTotal(read.kinds);
       if (total >= 1 && total <= 40) {
         patch.closetKinds = read.kinds;
@@ -435,6 +444,13 @@ export function extractDetails(text: string, ctx: EstimatorContext, askedId: str
         acks.push(describeClosetKinds(read.kinds));
       }
     }
+  }
+  // the kind of ceiling, said anywhere ("popcorn ceilings", "textured ceilings", "smooth ceilings")
+  if (askedId !== 'ceiling_type') {
+    const body = stripExamples(text).toLowerCase();
+    if (/\b(?:pop ?corn|cottage cheese|acoustic)\s+ceilings?\b|\bceilings?\b[^.;]{0,15}\b(?:are|is)\s+(?:pop ?corn)\b/.test(body)) patch.ceilingType = 'popcorn';
+    else if (/\b(?:textur\w*|knockdown|orange peel)\s+ceilings?\b/.test(body)) { patch.ceilingType = 'mixed'; patch.extAnswered = [...new Set([...(patch.extAnswered ?? ctx.extAnswered ?? []), 'ceiling_type'])]; }
+    else if (/\b(?:smooth|flat)\s+ceilings?\b/.test(body)) patch.extAnswered = [...new Set([...(patch.extAnswered ?? ctx.extAnswered ?? []), 'ceiling_type'])];
   }
   // the cabinet doors' style and how the cabinets are holding up: said anywhere, or in answer to the question
   if (ctx.cabinets !== 'none' || /\bcabinet|\bvanit/.test(t)) {
@@ -520,7 +536,7 @@ export function extractDetails(text: string, ctx: EstimatorContext, askedId: str
         const low = text.toLowerCase();
         if (/^\W*(?:no|nope|nah|none|skip)\b|\bno\s+(?:shelves|shelving|shelf)\b/.test(low)) break;
         if (/\bwire\b/.test(low)) { patch.closetShelving = 'wire'; acks.push('wire shelving'); }
-        else if (/^\W*(?:yes|yeah|yep|yup|sure|please|definitely|absolutely|all of them|every one|everything|of course)\b|\b(?:shelves|shelving|shelf|rods?|built[\s-]?in)\b/.test(low)) { patch.closetShelving = 'built_in'; acks.push('closet shelves'); }
+        else if (/^\W*(?:yes|yeah|yep|yup|sure|please|definitely|absolutely|all of them|every one|everything|of course)\b|\b(?:shelves|shelving|shelf|rods?|built[\s-]?in)\b/.test(low)) { patch.closetShelving = /\b(?:built[\s-]?in|systems?|units?|several|multiple|towers?)\b/.test(low) ? 'built_in' : 'single'; acks.push(patch.closetShelving === 'built_in' ? 'closet shelving system' : 'a shelf in each closet'); }
         break;
       }
       case 'cabinet_count': { const n = parseCount(text, 2, 300); if (n) { patch.cabinetDoorCount = n; acks.push(`${n} doors and drawers`); } break; }
@@ -577,10 +593,26 @@ export function extractDetails(text: string, ctx: EstimatorContext, askedId: str
         }
         break;
       }
+      case 'ceiling_height_tall': {
+        const c = parseCeilingAnswer(text, true);
+        if (c.height) { patch.ceilingHeight = c.height; patch.tallHeightKnown = true; acks.push('the taller rooms'); }
+        else if (c.standard) patch.tallHeightKnown = true; // "standard" after all: nothing taller
+        break;
+      }
+      case 'ceiling_type': {
+        const low = text.toLowerCase();
+        if (/\bpop ?corn\b|\bcottage cheese\b|\bacoustic\b/.test(low)) { patch.ceilingType = 'popcorn'; acks.push('popcorn ceilings'); }
+        else if (/\b(?:textur\w*|knockdown|orange peel|skip trowel|stipple\w*|swirl\w*|bumpy|rough)\b/.test(low)) { patch.ceilingType = 'mixed'; acks.push('textured ceilings'); }
+        else if (/\b(?:smooth|flat|plain|normal|regular|nothing special|standard)\b|^\W*(?:no|nope)\b/.test(low)) acks.push('smooth ceilings');
+        break;
+      }
       case 'closet_count': {
         const read = parseClosetKinds(text);
-        const n = read ? closetKindsTotal(read.kinds) : parseCount(text, 1, 40);
-        if (read && n != null && n >= 1 && n <= 40) {
+        const n = read ? closetKindsTotal(read.kinds) : parseCount(stripExamples(text), 1, 40);
+        if (read?.mix && !n) {
+          patch.closetMix = true;
+          acks.push('a mix of closet sizes');
+        } else if (read && n != null && n >= 1 && n <= 40) {
           patch.closetKinds = read.kinds;
           patch.closetCount = n;
           patch.closets = closetTypeOf(read.kinds);
@@ -645,6 +677,6 @@ export function extractDetails(text: string, ctx: EstimatorContext, askedId: str
 /** Topic ids of the follow-up questions in this file (their answers are recorded so they are never asked twice). */
 export const DETAIL_TOPIC_IDS = new Set([
   'unit_count', 'building_count', 'ceiling_height', 'common_areas', 'balcony_count', 'ext_mu_access',
-  'closets_included', 'closet_shelves', 'door_count', 'window_count', 'chair_count', 'chair_kind', 'cabinet_style', 'cabinet_condition', 'furniture_kind', 'furniture_finish', 'cabinet_count', 'cabinet_scope', 'cabinet_method', 'cabinet_hardware', 'builtin_count', 'shutter_count', 'closet_count', 'fence_size', 'fence_height', 'deck_size', 'overhang_size', 'railing_length',
+  'closets_included', 'closet_shelves', 'door_count', 'window_count', 'chair_count', 'chair_kind', 'cabinet_style', 'cabinet_condition', 'ceiling_height_tall', 'ceiling_type', 'furniture_kind', 'furniture_finish', 'cabinet_count', 'cabinet_scope', 'cabinet_method', 'cabinet_hardware', 'builtin_count', 'shutter_count', 'closet_count', 'fence_size', 'fence_height', 'deck_size', 'overhang_size', 'railing_length',
   'detail_rooms', 'detail_feet_crown', 'detail_feet_chair_rail', 'detail_feet_trim', 'detail_sqft_wainscot', 'ext_style',
 ]);

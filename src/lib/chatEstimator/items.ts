@@ -150,7 +150,18 @@ export function parseCabinetCondition(text: string, answering: boolean): 'good' 
   return null;
 }
 
-export interface ClosetKindsReading { kinds: { reach?: number; small?: number; walkin?: number; large?: number }; typed: boolean }
+/**
+ * What the customer QUOTES as an example is not what they are answering: 'a question like "1 standard, 1 walk in, 4 coat closets" is easy to understand' says nothing about their
+ * closets. Quoted text, "answers like...", "such as..." and "for example..." are left out before anything is read.
+ */
+export function stripExamples(text: string): string {
+  return text
+    .replace(/"[^"]{1,200}"|\u201c[^\u201d]{1,200}\u201d/g, ' ')
+    .replace(/\b(?:answers?|replies|responses?|something|things?|words?|phrases?)\s+like\b[^.?!]*/gi, ' ')
+    .replace(/\b(?:such as|for example|for instance|e\.g\.)\s[^.?!]*/gi, ' ');
+}
+
+export interface ClosetKindsReading { kinds: { reach?: number; small?: number; walkin?: number; large?: number }; typed: boolean; /** "a mix of sizes" with no numbers */ mix?: boolean }
 
 const CLOSET_N = '(\\d{1,2}|an?|one|two|three|four|five|six|seven|eight|nine|ten|a couple of|couple of|couple)';
 const CLOSET_NUM: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, couple: 2, 'couple of': 2, 'a couple of': 2 };
@@ -160,7 +171,9 @@ const CLOSET_NUM: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three:
  * closets, walk-ins, and large walk-ins or dressing rooms. A bare number ("3 closets") is standard ones. `typed` says a kind was actually named.
  */
 export function parseClosetKinds(text: string): ClosetKindsReading | null {
-  let t = text.toLowerCase();
+  let t = stripExamples(text).toLowerCase();
+  // "a mix of sizes", "mix of standard, walk-in and coat closets": the kinds are named but nobody said how many of each
+  if (/\b(?:mix(?:ed)?|variety|assorted|various|different sizes|all sizes)\b/.test(t) && !/\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|couple)\b/.test(t)) return { kinds: {}, typed: true, mix: true };
   const kinds: ClosetKindsReading['kinds'] = {};
   let typed = false;
   const take = (key: 'reach' | 'small' | 'walkin' | 'large', re: RegExp, isTyped: boolean) => {
@@ -175,6 +188,9 @@ export function parseClosetKinds(text: string): ClosetKindsReading | null {
   take('walkin', new RegExp('(?:\\b' + CLOSET_N + '\\s+)?walk[\\s-]?ins?(?:\\s+closets?)?', 'g'), true);
   take('small', new RegExp('(?:\\b' + CLOSET_N + '\\s+)?(?:(?:coat|linen|pantry|broom|utility|hall(?:way)?|small|tiny|little|shallow|storage|entry)\\s+closets?|pantr(?:y|ies))', 'g'), true);
   take('reach', new RegExp('(?:\\b' + CLOSET_N + '\\s+)?(?:standard|regular|normal|average|bedroom|reach[\\s-]?in|typical|ordinary)\\s+closets?', 'g'), true);
+  // "1 standard, 1 walk in, 4 coat closets": a standard one said without the word closet
+  take('reach', new RegExp('\\b' + CLOSET_N + '\\s+(?:standard|regular|normal|average|reach[\\s-]?in|typical)\\b(?!\\s+(?:doors?|rooms?))', 'g'), true);
+  take('small', new RegExp('\\b' + CLOSET_N + '\\s+(?:small|tiny|little|coat|linen|pantry)\\b(?!\\s+(?:doors?|rooms?))', 'g'), true);
   take('reach', new RegExp('\\b' + CLOSET_N + '\\s+closets?\\b', 'g'), false);
   return Object.keys(kinds).length > 0 ? { kinds, typed } : null;
 }

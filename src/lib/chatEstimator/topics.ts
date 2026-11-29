@@ -216,6 +216,31 @@ export const TOPICS: Topic[] = [
     example: () => "Say 'yes, standard', '9 ft', '10 foot ceilings', '12 ft or more', 'vaulted' or just 'high ceilings'.",
   },
   {
+    // Some rooms are taller ("standard in most areas except the bedrooms"): how tall is asked about those rooms.
+    id: 'ceiling_height_tall',
+    priority: 30.21,
+    relevant: (c) => (c.projectType === 'interior' || c.projectType === 'both') && Object.values(c.roomTraits ?? {}).some((t) => t.tall && !t.vaulted) && !c.tallHeightKnown,
+    alreadyAnswered: (c) => !!c.tallHeightKnown || extDone(c, 'ceiling_height_tall'),
+    ask: (c) => {
+      const tallRooms = Object.entries(c.roomTraits ?? {}).filter(([, t]) => t.tall).map(([r]) => r);
+      const beds = tallRooms.filter((r) => /bedroom/.test(r)).length;
+      const what = beds > 0 && beds === tallRooms.length ? (beds === 1 ? 'the bedroom' : `the ${beds} bedrooms`) : 'the taller rooms';
+      return `About how tall are the ceilings in ${what}: 9 ft, 10 ft, 12 ft or more, or vaulted?`;
+    },
+    clarify: () => "Taller ceilings mean more wall area and, above about 9 to 10 feet, ladders or scaffolding and slower work, so the height changes the price for those rooms.",
+    example: () => "Say '9 ft', '10 foot', '12 ft or more' or 'vaulted'.",
+  },
+  {
+    // Smooth, textured (knockdown, orange peel) and popcorn ceilings are different jobs: asked whenever the ceilings are painted.
+    id: 'ceiling_type',
+    priority: 30.25,
+    relevant: (c) => (c.projectType === 'interior' || c.projectType === 'both') && c.interiorCeilings === 'yes' && c.ceilingType !== 'popcorn' && !isCommercialLike(c),
+    alreadyAnswered: (c) => extDone(c, 'ceiling_type') || c.ceilingType === 'popcorn' || c.ceilingType === 'mixed',
+    ask: (c) => pick(["What are the ceilings like: smooth, textured (knockdown or orange peel), or popcorn?", "Are the ceilings smooth, textured, or popcorn?"], seed(c)),
+    clarify: () => "Smooth ceilings are the quickest. Textured ceilings (knockdown, orange peel) soak up more paint and take longer, and popcorn ceilings are the most work to paint (or to scrape first).",
+    example: () => "Say 'smooth', 'textured' or 'popcorn'.",
+  },
+  {
     // Hallways, stairwells, lobbies and laundry rooms are extra scope on a multi-unit job.
     id: 'common_areas',
     priority: 31.5,
@@ -389,7 +414,7 @@ export const TOPICS: Topic[] = [
   {
     id: 'interior_stories',
     priority: 23.3,
-    relevant: (c) => (c.projectType === 'interior' || c.projectType === 'both') && c.interiorScope === 'whole_house' && !c.stories && !isCommercialLike(c) && c.propertyType !== 'multi_unit' && !isNarrowInteriorJob(c),
+    relevant: (c) => (c.projectType === 'interior' || c.projectType === 'both') && c.interiorScope === 'whole_house' && !c.stories && !c.unitDwelling && !isCommercialLike(c) && c.propertyType !== 'multi_unit' && !isNarrowInteriorJob(c),
     alreadyAnswered: (c) => !!c.stories,
     ask: (c) => pick(["Is it a one-story place, or two?", "One level, or two stories?"], seed(c)),
     clarify: () => "A two-story home means a stairwell to paint too — tall walls, and usually a railing — which is more work than the same square footage on one level.",
@@ -583,8 +608,8 @@ export const TOPICS: Topic[] = [
     ask: (c) =>
       pick(
         [
-          'Any preference on the paint itself, like a brand, standard or premium quality, or a finish? Or just leave all of that to the painter?',
-          'Do you have a paint in mind (a brand, standard or premium, a finish like eggshell or satin), or should the painter choose?',
+          'Any preference on the paint (a brand, standard or premium, a finish like eggshell or satin), or should the painter choose?',
+          'Do you have a paint in mind (a brand, standard or premium, a finish), or should the painter choose?',
           ...(Object.values(c.itemAnswers ?? {}).some((v) => /stain|restain|strip/.test(v)) ? ['Is there a paint or stain brand you prefer, or is it up to the painter?'] : []),
         ],
         seed(c),
@@ -843,6 +868,11 @@ export const TOPICS: Topic[] = [
     relevant: (c) => (c.projectType === 'interior' || c.projectType === 'both') && (c.interiorTrim === 'yes' || c.interiorDoors !== 'none'),
     alreadyAnswered: (c) => (c.interiorTrim !== 'yes' || c.trimFinish !== '') && (c.interiorDoors === 'none' || c.doorFinish !== ''),
     ask: (c) => {
+      // half is known: ask only the other half, never the whole question again
+      if (c.interiorTrim === 'yes' && c.interiorDoors !== 'none') {
+        if (c.trimFinish !== '' && c.doorFinish === '') return 'And the doors: painted before, or bare, stained or pre-primed?';
+        if (c.doorFinish !== '' && c.trimFinish === '') return 'And the baseboards and trim: painted before, or bare, stained or pre-primed?';
+      }
       const what = c.interiorTrim === 'yes' && c.interiorDoors !== 'none' ? 'baseboards, trim and doors' : c.interiorTrim === 'yes' ? 'baseboards and trim' : 'doors';
       const are = c.interiorTrim === 'yes' && c.interiorDoors !== 'none' ? 'are' : 'is';
       return pick(
@@ -886,7 +916,9 @@ export const TOPICS: Topic[] = [
     priority: 29.605,
     relevant: (c) => (c.projectType === 'interior' || c.projectType === 'both') && c.closets !== 'none' && c.closetCount == null,
     alreadyAnswered: (c) => c.closetCount != null || extDone(c, 'closet_count'),
-    ask: (c) => (c.closetShelving !== 'none' ? "How many closets have shelves that need painting, and what kind: standard bedroom closets, walk-ins, or small coat, linen or pantry closets?" : "How many closets are getting painted, and what kind: standard bedroom closets, walk-ins, or small coat, linen or pantry closets?"),
+    ask: (c) => (c.closetMix
+      ? "A mix, got it. Roughly how many of each: standard bedroom closets, walk-ins, and small coat, linen or pantry ones? A total is fine too."
+      : c.closetShelving !== 'none' ? "How many closets have shelves that need painting, and what kind: standard bedroom closets, walk-ins, or small coat, linen or pantry closets?" : "How many closets are getting painted, and what kind: standard bedroom closets, walk-ins, or small coat, linen or pantry closets?"),
     clarify: () => "A standard bedroom closet, a small coat, linen or pantry closet, a walk-in and a big dressing-room walk-in are very different amounts of wall, ceiling and shelving, so I price each kind, and a rough count of each is what I need.",
     example: () => "Something like '3 bedroom closets and a walk-in', 'a coat closet and a pantry' or just '2'.",
   },

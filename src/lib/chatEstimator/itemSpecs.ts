@@ -511,6 +511,8 @@ export const ITEM_SPECS: ItemSpec[] = [
       },
       {
         key: 'sides', label: 'whether both sides of the doors are painted', hint: 'Both sides, or one?',
+        // painting the whole place (walls, ceilings, trim) means both sides of its doors: only a part-of-a-room job asks
+        when: (c) => c.interiorScope !== 'whole_house',
         ask: ["Both sides of each door and the edges, or just the room side?", "Do you want both faces of the doors done, or only one?"],
         clarify: "Both sides plus the edges is the full price. One side only is about half.",
         example: "Say 'both sides' or 'just the room side'.",
@@ -1046,16 +1048,15 @@ export const ITEM_SPECS: ItemSpec[] = [
     priority: 29.935,
     questions: [
       {
-        key: 'shelves', label: 'what the closet shelving is', hint: 'Wire, wood, or laminate shelves?',
-        // only when the shelves are being painted ("not the shelves" leaves this out)
-        when: (c) => c.closetShelving !== 'none',
-        ask: ["What are the closet shelves: wire, wood, or laminate?", "Wire shelving, wood shelves, or laminate?"],
-        clarify: "Wire shelving is slow to paint and often not worth it; wood shelves are normal; laminate needs a bonding primer.",
-        example: "Say 'wire', 'wood' or 'laminate'.",
+        key: 'shelves', label: 'whether the closets have one shelf or a shelving system', hint: 'A single shelf, or a shelving system?',
+        // only when shelves are being painted ("not the shelves" leaves this out), and only when it was not already said
+        when: (c) => c.closetShelving !== 'none' && c.closetShelving !== 'built_in' && c.closetShelving !== 'extensive' && !(c.extAnswered ?? []).includes('closet_shelves'),
+        ask: ["Is that a single shelf (and rod) in each closet, or a shelving system with several shelves or units?", "Just a single shelf in each closet, or a shelving system?"],
+        clarify: "A single shelf and rod is quick; a shelving system (several shelves, towers or built-in units) has many more surfaces to cut in around, so it costs more. Most closet shelves are wood.",
+        example: "Say 'a single shelf' or 'a shelving system'.",
         options: [
-          o('laminate', 'laminate shelves', /\b(?:laminate|melamine|white shelves)\b/, 1.3),
-          o('wood', 'wood shelves', /\b(?:wood|wooden|shelves)\b/, 1.2),
-          o('wire', 'wire shelving (left alone)', /\b(?:wire|rod|none|no shelves|just a rod)\b/, 1),
+          o('system', 'a shelving system', /\b(?:system|units?|several|multiple|built[\s-]?in|many|towers?|a lot)\b/, 1, { ctxPatch: { closetShelving: 'built_in' } }),
+          o('single', 'a single shelf', /\b(?:single|one|just a|a shelf|shelf and rod|rod|just)\b/, 1, { ctxPatch: { closetShelving: 'single' } }),
         ],
       },
       {

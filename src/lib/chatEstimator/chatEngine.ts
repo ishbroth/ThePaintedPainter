@@ -826,13 +826,35 @@ async function processMessage(state: ChatState, trimmed: string, customerId?: st
     mixedPatch = reconcileJobParts(trimmed, { ...state.ctx, ...ctxWithExplicit } as EstimatorContext, state.askedIds.length === 0);
     if (mixedPatch) Object.assign(ctxWithExplicit, mixedPatch);
   }
+  // "walls, ceilings, trim and doors" / "all ceilings, walls, trim and doors": all four named, none ruled out, is the whole scope: nothing to ask about surfaces
+  {
+    const low = trimmed.toLowerCase();
+    const listsAll = /\bwalls?\b/.test(low) && /\bceilings?\b/.test(low) && /\b(?:trim|base ?boards?)\b/.test(low) && /\bdoors?\b/.test(low);
+    const ruledOut = /\b(?:no|not|without|except|skip|excluding|don'?t (?:need|want))\b[^.,;]{0,14}\b(?:walls?|ceilings?|trim|base ?boards?|doors?)\b/.test(low);
+    if (listsAll && !ruledOut && (ctxWithExplicit.projectType ?? state.ctx.projectType) !== 'exterior' && !state.ctx.surfacesAddressed) {
+      Object.assign(ctxWithExplicit, { interiorWalls: 'yes', interiorCeilings: 'yes', interiorTrim: 'yes', interiorDoors: 'some', doorsIncluded: true, surfacesAddressed: true });
+    }
+  }
+  // An apartment, condo or unit is one level: nothing to ask about stories
+  if (!state.ctx.unitDwelling && /\b(?:apartment|apt\.?|condo(?:minium)?|studio|the unit|my unit|rental unit)\b/i.test(trimmed)) {
+    ctxWithExplicit.unitDwelling = true;
+    if (!ctxWithExplicit.stories && !state.ctx.stories) ctxWithExplicit.stories = 1;
+  }
+  // "no kitchen cabinets" / "without the closets" in the first message (or any message) is an answer, not something to ask about later
+  {
+    const out = /\b(?:no|not|without|skip|exclud\w+|don'?t (?:need|want|have)|except(?: for)?)\b[^.,;]{0,14}\b(?:kitchen |bathroom |bath )?(?:cabinets?|cabinetry|vanit(?:y|ies))\b/i.test(trimmed);
+    if (out && state.ctx.cabinets === 'none') {
+      ctxWithExplicit.excludedSurfaces = [...new Set([...(ctxWithExplicit.excludedSurfaces ?? state.ctx.excludedSurfaces ?? []), 'cabinets'])];
+      ctxWithExplicit.extAnswered = [...new Set([...(ctxWithExplicit.extAnswered ?? state.ctx.extAnswered ?? []), 'upsell_cabinets', 'cabinet_finish', 'cabinet_count', 'cabinet_scope', 'cabinet_method', 'cabinet_hardware'])];
+    }
+  }
   // Named rooms are inside the house: "two bedrooms" never needs "inside, outside or both?" asked of it
   if (!(ctxWithExplicit.projectType ?? state.ctx.projectType) && (ctxWithExplicit.selectedRooms ?? state.ctx.selectedRooms ?? []).length > 0 && ctxWithExplicit.interiorScope === 'specific_rooms') ctxWithExplicit.projectType = 'interior';
   // How much work each part needs, said part by part ("living room going gray, bedroom the same color, a few touch ups in the hall", "the
   // railings only need a refresher"): one coat is about 85% of a repaint, touch ups about 70% (see treatments.ts and the engine's coat factors).
   {
     // what is different about one room ("vaulted ceilings in one bedroom, standard in the other") first, since the colors that follow refer to it
-    const traits = readRoomTraits(trimmed, { ...state.ctx, ...ctxWithExplicit } as EstimatorContext);
+    const traits = readRoomTraits(trimmed, { ...state.ctx, ...ctxWithExplicit } as EstimatorContext, state.lastBotTopic?.id ?? null);
     if (traits) Object.assign(ctxWithExplicit, traits);
     const treat = extractTreatments(trimmed, ctxWithExplicit.selectedRooms ?? state.ctx.selectedRooms ?? [], ctxWithExplicit.projectType ?? state.ctx.projectType ?? '', ctxWithExplicit.roomTraits ?? state.ctx.roomTraits);
     if (treat) {
@@ -952,6 +974,18 @@ async function processMessage(state: ChatState, trimmed: string, customerId?: st
       } else if (!ctxWithExplicit.includedExtraRooms.includes(room)) {
         ctxWithExplicit.includedExtraRooms = [...ctxWithExplicit.includedExtraRooms, room];
       }
+    }
+    // "just the living room and kitchen/dinette, hallway, beds and baths": the rooms the guess listed that are NOT named are not there
+    if (/\b(?:just|only|nothing else|that'?s (?:all|it))\b/.test(low)) {
+      const sqftNow = ctxWithExplicit.squareFeet ?? state.ctx.squareFeet ?? 0;
+      const guessed = sqftNow >= 2500 ? ['dining_room', 'laundry', 'bonus_room', 'office'] : sqftNow < 1000 ? [] : ['dining_room', 'laundry'];
+      const dropped: string[] = [];
+      for (const [re, room] of ROOM_WORDS) {
+        if (!guessed.includes(room) || re.test(low) || ctxWithExplicit.includedExtraRooms.includes(room) || ctxWithExplicit.excludedRooms.includes(room)) continue;
+        ctxWithExplicit.excludedRooms = [...ctxWithExplicit.excludedRooms, room];
+        dropped.push(room === 'dining_room' ? 'dining room' : room === 'bonus_room' ? 'bonus room' : room);
+      }
+      if (dropped.length > 0) acknowledgements.push('no ' + dropped.join(' or no '));
     }
   }
 
@@ -1566,7 +1600,15 @@ async function processMessage(state: ChatState, trimmed: string, customerId?: st
     }
     return t;
   };
-  const next = reaskCore ?? skipIfKnown(() => pickNextTopic(ctxNext, s.askedIds), (t) => { s = { ...s, askedIds: [...s.askedIds, t.id] }; });
+  // "a mix" and then no breakdown a second time: assume a typical count (a closet per bedroom plus a hall/coat closet) and say so, so it can be corrected
+  if (state.lastBotTopic?.id === 'closet_count' && ctxNext.closetMix && ctxNext.closetCount == null && s.retriedIds.includes('closet_count')) {
+    const guess = Math.max(2, (ctxNext.bedroomCount ?? 2) + 1);
+    Object.assign(ctxNext, { closetCount: guess, closetKinds: { reach: guess } });
+    acknowledgements.push(`I'll assume about ${guess} closets (tell me if that's off)`);
+  }
+  const reaskClosets = state.lastBotTopic?.id === 'closet_count' && ctxNext.closetMix && ctxNext.closetCount == null && !s.retriedIds.includes('closet_count') ? state.lastBotTopic : null;
+  if (reaskClosets) s = { ...s, retriedIds: [...s.retriedIds, 'closet_count'] };
+  const next = reaskCore ?? reaskClosets ?? skipIfKnown(() => pickNextTopic(ctxNext, s.askedIds), (t) => { s = { ...s, askedIds: [...s.askedIds, t.id] }; });
   if (!next) {
     const retry = skipIfKnown(() => pickRetryTopic(ctxNext, s.askedIds, s.retriedIds), (t) => { s = { ...s, retriedIds: [...s.retriedIds, t.id] }; });
     if (retry) {

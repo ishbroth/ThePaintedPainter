@@ -1194,6 +1194,73 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
   check('a clearly described job answered with "none", "doesn\'t matter" and "no" is still priced', !!clear.finalEstimate, clear.history[clear.history.length - 1].text);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+// A real customer's conversation: a 1,500 sq ft 2 bed 2 bath apartment, everything painted. No stories question, no cabinet question, no repeated
+// questions, the closets asked about by kind (and "a mix" followed up), the ceilings asked about, and a price that matches published figures.
+// ---------------------------------------------------------------------------------------------------------------------------------
+{
+  const answerFor = (bot: string): string => {
+    const b = bot.toLowerCase();
+    if (/assuming/.test(b)) return 'no dining just living room and kitchen/dinette, hallway, beds and baths';
+    if (/when you say trim|what all does that cover|what does it include/.test(b)) return 'trim covers baseboards and doors';
+    if (/closets/.test(b) && /how many of each|a mix, got it/.test(b)) return '2 standard and 1 small';
+    if (/how many closets/.test(b)) return 'a mix of sizes';
+    if (/closets/.test(b) && /inside|painted too|included/.test(b)) return 'yes';
+    if (/single shelf|shelving system|shelves \(and rods\)|shelving that gets painted/.test(b)) return 'a single shelf';
+    if (/already painted|painted before|bare wood|stained|primed/.test(b)) return 'yes all the trim is painted';
+    if (/how many doors|about how many/.test(b)) return '6';
+    if (/doors/.test(b) && /flat|paneled|french/.test(b)) return 'smooth';
+    if (/how tall|9 ft, 10 ft/.test(b) && /bedrooms|taller rooms/.test(b)) return '9 ft';
+    if (/ceilings standard height|standard ceiling height/.test(b)) return 'standard height in most areas except 2 bedrooms';
+    if (/smooth, textured|ceilings like|ceilings smooth/.test(b)) return 'smooth';
+    if (/preference on the paint|paint in mind/.test(b)) return 'no preference';
+    if (/live here|do you live|rental or/.test(b) && !/when would/.test(b)) return 'vacant, nobody lives there';
+    if (/zip/.test(b)) return '91941';
+    if (/timeline|when would|anyone be/.test(b)) return 'no one will be there, i need it done in two weeks';
+    if (/same color|different color|color/.test(b)) return 'different color';
+    if (/photo|run it/.test(b)) return 'run it';
+    if (/anything else|else i should know/.test(b)) return 'no';
+    if (/shape|prep/.test(b)) return 'good shape';
+    return 'yes';
+  };
+  let st = (await play(['a 1500 sq ft 2 bedroom 2 bathroom apartment, all ceilings, walls, trim and doors, no kitchen cabinets'])).state;
+  const firstBot = st.history[st.history.length - 1].text;
+  check('apartment: no "one story or two?" question', !/one-story|one level, or two|two stories/i.test(firstBot) && st.ctx.unitDwelling === true && st.ctx.stories === 1, firstBot);
+  check('apartment: "walls, ceilings, trim and doors" up front is the whole scope (surfaces not asked)', st.ctx.surfacesAddressed === true && st.ctx.interiorCeilings === 'yes' && st.ctx.interiorTrim === 'yes' && st.ctx.interiorDoors !== 'none' && !/which surfaces/i.test(firstBot), firstBot);
+  // a long complaint that quotes an example answer: the example is not the customer's answer
+  let sawMix = false;
+  let quoted = false;
+  for (let i = 0; i < 50 && !st.finalEstimate; i++) {
+    const last = st.history[st.history.length - 1].text;
+    let reply = answerFor(last);
+    if (/how many closets/i.test(last) && !sawMix) { sawMix = true; }
+    else if (/a mix, got it/i.test(last) && !quoted) { quoted = true; reply = 'this is a dumb question if you cannot understand answers like "mix" or "1 standard, 1 walk in, 4 coat closets"'; }
+    st = (await play([reply], [], st)).state;
+    if (quoted && st.ctx.closetKinds && !st.ctx.closetKinds.small && closetOf(st) === 0) break;
+  }
+  function closetOf(x: ChatState) { const k = x.ctx.closetKinds; return k ? (k.reach ?? 0) + (k.small ?? 0) + (k.walkin ?? 0) + (k.large ?? 0) : 0; }
+  check('closets: a quoted example ("1 standard, 1 walk in, 4 coat closets") is not taken as the answer', !quoted || !st.ctx.closetKinds || closetOf(st) <= 3, JSON.stringify(st.ctx.closetKinds));
+  for (let i = 0; i < 50 && !st.finalEstimate; i++) {
+    const last = st.history[st.history.length - 1].text;
+    st = (await play([answerFor(last)], [], st)).state;
+  }
+  const botText = st.history.filter((m) => m.role === 'bot').map((m) => m.text).join(' || ');
+  const est = st.finalEstimate?.estimate;
+  check('apartment: it ends in a price', !!est, st.history[st.history.length - 1].text);
+  check('apartment: the kitchen cabinets were ruled out up front, so never asked about', !/kitchen cabinets|cabinets part of this/i.test(botText) && st.ctx.cabinets === 'none', botText.match(/kitchen cabinets[^.?]*/i)?.[0] ?? '');
+  check('apartment: "no dining just living room..." drops the dining room and the laundry room', st.ctx.excludedRooms.includes('dining_room') && st.ctx.excludedRooms.includes('laundry'), JSON.stringify(st.ctx.excludedRooms));
+  check('apartment: "a mix of sizes" gets a follow-up for the breakdown, then the closets are counted', /how many of each/i.test(botText) && closetOf(st) === 3, JSON.stringify(st.ctx.closetKinds));
+  check('apartment: the closet shelving is a single shelf, not a material question', st.ctx.closetShelving === 'single' && !/wire shelving|wood shelves/i.test(botText), String(st.ctx.closetShelving));
+  check('apartment: both sides of the doors is not asked in a whole-place job', !/both sides of each door|both faces of the doors/i.test(botText), botText.match(/both sides of each door[^.?]*/i)?.[0] ?? '');
+  check('apartment: "all the trim is painted" covers the doors too, so the finish is never asked twice', (botText.match(/painted before|already painted|been painted before/gi) ?? []).length <= 1 && st.ctx.trimFinish === 'painted' && st.ctx.doorFinish === 'painted', JSON.stringify([st.ctx.trimFinish, st.ctx.doorFinish]));
+  check('apartment: "standard except 2 bedrooms" is kept: two taller bedrooms, and how tall is asked', Object.values(st.ctx.roomTraits ?? {}).filter((t) => t.tall).length === 2 && /how tall are the ceilings in the 2 bedrooms/i.test(botText) && st.ctx.ceilingHeight === 'nine_foot', JSON.stringify([st.ctx.roomTraits, st.ctx.ceilingHeight]));
+  check('apartment: the kind of ceiling (smooth, textured, popcorn) is asked', /smooth, textured|smooth, textured, or popcorn/i.test(botText), '');
+  check('apartment: the paint question asks once, not twice', !/or just leave all of that to the painter/i.test(botText), botText.match(/Any preference on the paint[^?]*\?/i)?.[0] ?? '');
+  check('apartment: "two weeks" is not a rush', st.ctx.timeline !== 'asap' && !(est?.multipliers ?? []).some((m) => /Rush/i.test(m.label)), String(st.ctx.timeline));
+  check('apartment: an empty place is cheaper than an occupied one', (est?.multipliers ?? []).some((m) => /Vacant/i.test(m.label)));
+  check('apartment: the price matches published figures (about $4.70 per sq ft before the local adjustment: roughly $6,500 to $10,500 here)', !!est && est.total > 6500 && est.total < 10500, String(Math.round(est?.total ?? 0)));
+}
+
 setLLMReaderForTests(undefined);
 console.log(failures ? `\n${failures} FAILED` : '\nall conversation checks passed');
 process.exit(failures ? 1 : 0);

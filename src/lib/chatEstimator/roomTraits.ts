@@ -6,7 +6,7 @@
 // ============================================================================
 
 import type { EstimatorContext } from '../types';
-import { STANDARD_ROOMS } from '../surfaceAreaEngine';
+import { STANDARD_ROOMS, estimateHouseLayout } from '../surfaceAreaEngine';
 import { extractRooms } from './extractors';
 
 type Patch = Partial<EstimatorContext>;
@@ -25,7 +25,41 @@ function wallArea(key: string): number {
  * The rooms with taller ceilings, from what the customer says ("vaulted ceilings in one bedroom, standard in the other", "just in one room though",
  * "the master has cathedral ceilings"). Sets the share of the wall area that is tall, so the extra height is priced for those rooms only.
  */
-export function readRoomTraits(text: string, ctx: EstimatorContext): Patch | null {
+/** "standard height in most areas except 2 bedrooms", "high ceilings in the living room": which rooms are taller, before anyone says how tall. */
+export function readPartialTall(text: string, ctx: EstimatorContext, askedId: string | null = null): Patch | null {
+  const t = text.toLowerCase();
+  if (ctx.ceilingHeightKnown && ctx.tallHeightKnown) return null;
+  const except = /\bexcept(?: for)?\s+(?:the\s+)?(\d{1,2}|one|two|three|four)?\s*(bed(?:room)?s?|master(?: bed(?:room)?)?|living room|kitchen|office|bonus room|hall(?:way)?)/.exec(t);
+  // asked how tall the ceilings are, "standard in most areas except 2 bedrooms" says those rooms are not standard
+  const tallWord = /\b(?:higher|taller|vaul?ted|cathedral|high|tall)\b/.test(t) || (askedId === 'ceiling_height' && /\b(?:standard|normal|regular|8|eight)\b/.test(t));
+  if (!except || !tallWord || /\bexcept\b[^.;]*\b(?:lower|shorter)\b/.test(t)) return null;
+  const all = ctx.interiorScope === 'specific_rooms' && ctx.selectedRooms.length > 0
+    ? ctx.selectedRooms
+    : estimateHouseLayout(ctx.squareFeet ?? 1500, ctx.bedroomCount ?? undefined, ctx.excludedRooms ?? [], ctx.bathroomCount ?? undefined, ctx.includedExtraRooms ?? []).rooms;
+  const words: Record<string, number> = { one: 1, two: 2, three: 3, four: 4 };
+  const n = except[1] ? (/^\d/.test(except[1]) ? parseInt(except[1], 10) : words[except[1]] ?? 1) : undefined;
+  const kind = except[2];
+  let tallRooms: string[] = [];
+  if (/^bed/.test(kind)) tallRooms = all.filter((r) => r === 'master_bedroom' || /^bedroom/.test(r)).slice(0, n ?? 99);
+  else if (/^master/.test(kind)) tallRooms = all.filter((r) => r === 'master_bedroom');
+  else tallRooms = extractRooms(kind).filter((r) => all.includes(r));
+  if (tallRooms.length === 0) return null;
+  const vaulted = /\b(?:vaul?ted|cathedral)\b/.test(t);
+  const traits: Record<string, { vaulted?: boolean; tall?: boolean }> = { ...(ctx.roomTraits ?? {}) };
+  for (const r of tallRooms) traits[r] = { ...traits[r], tall: true, vaulted: vaulted || traits[r]?.vaulted };
+  const total = all.reduce((sum, r) => sum + wallArea(r), 0);
+  const tall = tallRooms.reduce((sum, r) => sum + wallArea(r), 0);
+  return {
+    roomTraits: traits,
+    tallCeilingShare: total > 0 ? Math.min(1, tall / total) : tallRooms.length / all.length,
+    ceilingHeightKnown: true, // "standard in most areas" answers the ceiling question for the rest
+    ...(vaulted ? { ceilingHeight: 'vaulted_mixed', tallHeightKnown: true } : { tallHeightKnown: false }),
+  };
+}
+
+export function readRoomTraits(text: string, ctx: EstimatorContext, askedId: string | null = null): Patch | null {
+  const partial = readPartialTall(text, ctx, askedId);
+  if (partial) return partial;
   const rooms = ctx.selectedRooms ?? [];
   if (rooms.length === 0) return null;
   const t = text.toLowerCase();

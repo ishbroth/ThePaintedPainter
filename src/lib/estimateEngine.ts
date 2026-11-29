@@ -73,6 +73,8 @@ export function doorCountFactor(n: number): number {
   return n <= 2 ? 1 : n <= 5 ? 0.92 : n <= 10 ? 0.85 : n <= 20 ? 0.78 : 0.72;
 }
 export const DOOR_ON_SITE_FACTOR = 0.88;
+/** Closets painted with the rooms around them: a closet is 20 to 60 square feet of wall and a shelf, no extra set-up (an estimate: no published figure). */
+export const CLOSET_ON_SITE_FACTOR = 0.8;
 const TIER_FACTOR = { full: 1, one_coat: ONE_COAT_FACTOR, touch_up: TOUCH_UP_FACTOR } as const;
 
 /**
@@ -369,12 +371,14 @@ export function calculateEstimate(ctx: EstimatorContext): EstimateBreakdown {
     }
 
     // Closets — shelving level affects pricing
+    const closetStart = lineItems.length;
     if (ctx.closets !== 'none' && !off('closets')) {
       const closetCount = ctx.closetCount || Math.round(layout.totalClosets * roomFraction) || 2;
       // Shelving add-on per closet
       const shelvingAdd = ctx.closetShelving === 'extensive' ? 250
         : ctx.closetShelving === 'built_in' ? 150
         : ctx.closetShelving === 'wire' ? 35 // just masking cost
+        : ctx.closetShelving === 'single' ? 60 // one shelf and a rod
         : 0;
 
       const kinds = ctx.closetKinds;
@@ -416,6 +420,11 @@ export function calculateEstimate(ctx: EstimatorContext): EstimateBreakdown {
           amount: (closetCount - half) * (BASE_RATES.closets.walkin_small + shelvingAdd * 1.5) * regionalMult,
         });
       }
+    }
+
+    // A closet painted along with the rooms (the crew is already there, the walls are the same paint) costs less than a closet painted on its own trip
+    if (ctx.interiorWalls !== 'no' || ctx.interiorCeilings === 'yes') {
+      for (let i = closetStart; i < lineItems.length; i++) if (lineItems[i].key === 'closets' || /Closets/.test(lineItems[i].description)) lineItems[i] = { ...lineItems[i], amount: lineItems[i].amount * CLOSET_ON_SITE_FACTOR };
     }
 
     // Stairways — railing material affects pricing (wrought iron is very labor-intensive)
@@ -1118,6 +1127,11 @@ export function calculateEstimate(ctx: EstimatorContext): EstimateBreakdown {
     // An empty unit needs no furniture moving or protecting and is usually sprayed: published unit-turn prices
     // ($1.50-3.00 per sq ft) run well under an owner-occupied repaint ($2-6).
     multipliers.push({ label: 'Standard Turnover Finish (rental/pre-sale)', factor: ctx.occupancy === 'vacant' ? 0.62 : 0.93 });
+  }
+
+  // An empty place needs no furniture moved, covered or worked around, whoever owns it (a rental's turnover pricing above already covers this)
+  if (ctx.occupancy === 'vacant' && ctx.propertyType !== 'rental' && ctx.propertyType !== 'multi_unit' && (ctx.projectType === 'interior' || ctx.projectType === 'both')) {
+    multipliers.push({ label: 'Vacant (no furniture to move or cover)', factor: 0.93 });
   }
 
   // Multi-unit / apartment building — bulk work runs cheaper per unit than
