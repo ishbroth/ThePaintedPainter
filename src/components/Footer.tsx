@@ -13,6 +13,7 @@ const Footer = () => {
         {!unknown && (isPainter ? <Link to="/painter/dashboard/profile">Profile</Link> : isCustomer ? <Link to="/customer/dashboard">Dashboard</Link> : <Link to="/painter-signup">For Painters</Link>)}
         <Link to="/support">Support</Link>
         <Link to="/privacy">Privacy</Link>
+        <Link to="/terms">Terms</Link>
       </div>
       <p>Copyright &copy; 2015-{new Date().getFullYear()} The Painted Painter - All Rights Reserved.</p>
       <div className="footer-social">

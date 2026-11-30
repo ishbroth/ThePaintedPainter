@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavig
 import { useEffect } from 'react';
 import { onAppUrl, routeFromUrl } from './lib/native.ts';
 import Privacy from './pages/Privacy.tsx';
+import Terms from './pages/Terms.tsx';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, ProtectedRoute } from './lib/auth/index.ts';
 import { ThemeProvider } from './lib/theme/index.ts';
@@ -109,6 +110,7 @@ function App() {
                 {/* New public routes */}
                 <Route path="/support" element={<Support />} />
                 <Route path="/privacy" element={<Privacy />} />
+                <Route path="/terms" element={<Terms />} />
                 <Route path="/painters/:id" element={<PainterPublicProfile />} />
                 <Route path="/confirm-job" element={<ConfirmJob />} />
                 <Route path="/leave-review" element={<LeaveReview />} />
