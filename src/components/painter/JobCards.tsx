@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import AddToCalendar from '../AddToCalendar';
 import MessageButton from '../messaging/MessageButton';
-import { fmtRange } from '../../lib/dates';
+import { fmtDate, fmtRange } from '../../lib/dates';
 
 // The compact offer and job cards of the painter dashboard (what the old My Projects page showed, in less room).
 
@@ -140,7 +140,7 @@ export function JobCard({ job, onMarkCompleted, onReschedule, marking, unread = 
           )}
           <p style={{ ...small, color: 'var(--text-faint)' }}>
             {job.status === 'completed'
-              ? `Completed ${job.completedAt ?? ''}`
+              ? `Completed ${fmtDate(job.completedAt?.slice(0, 10))}`
               : job.scheduledDate ? fmtRange(job.scheduledDate, job.scheduledEndDate)
               : job.preferredDate ? `Asked for: ${job.preferredDate}` : 'Dates not set'}
           </p>
