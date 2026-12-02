@@ -1,4 +1,4 @@
-export { getStripe, createDepositCheckout, calculateDeposit } from './stripe';
+export { getStripe, createDepositCheckout, startDepositCheckout, calculateDeposit } from './stripe';
 
 /**
  * Payment Integration Roadmap

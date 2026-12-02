@@ -2,7 +2,10 @@
 //
 // Supabase Edge Function: start the Stripe Checkout for a job's deposit
 //
-// POST { confirmToken }
+// POST { confirmToken, embedded? }
+//   embedded: true  -> Stripe's embedded checkout, drawn inside the app's own slide-up sheet. Answers { clientSecret, publishableKey }.
+//                      It needs the secret STRIPE_PUBLISHABLE_KEY; without it the answer is the hosted page (below), so nothing breaks.
+//   otherwise       -> Stripe's hosted checkout page. Answers { url }.
 //
 // The browser used to send the amount, and this accepted any amount for any job,
 // so a customer could pay $1 and still confirm the job. Now the browser sends only
@@ -13,7 +16,7 @@
 //   * the return URLs are built from our own site address.
 // The webhook then re-checks the amount actually paid before confirming anything.
 //
-// Required secrets: STRIPE_SECRET_KEY. Optional: FRONTEND_URL.
+// Required secrets: STRIPE_SECRET_KEY. Optional: FRONTEND_URL, STRIPE_PUBLISHABLE_KEY (turns on the in-app sheet).
 //
 // Deploy:
 //   supabase functions deploy create-checkout-session --no-verify-jwt
@@ -46,7 +49,7 @@ serve(async (req: Request) => {
     if (!stripeSecretKey || !supabaseUrl || !serviceRoleKey) throw new Error('Server is not configured')
     const frontendUrl = Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'
 
-    const { confirmToken } = await req.json() as { confirmToken?: string }
+    const { confirmToken, embedded } = await req.json() as { confirmToken?: string; embedded?: boolean }
     if (!confirmToken) return json({ error: 'Missing confirmToken' }, 400)
 
     const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } })
@@ -77,7 +80,9 @@ serve(async (req: Request) => {
     const { data: painter } = await supabase.from('painters').select('company_name').eq('id', job.accepted_by).maybeSingle()
 
     const stripe = new Stripe(stripeSecretKey, { apiVersion: '2023-10-16', httpClient: Stripe.createFetchHttpClient() })
-    const session = await stripe.checkout.sessions.create({
+    const publishableKey = Deno.env.get('STRIPE_PUBLISHABLE_KEY') ?? ''
+    const useEmbedded = embedded === true && publishableKey.startsWith('pk_')
+    const base = {
       mode: 'payment',
       payment_method_types: ['card'],
       line_items: [
@@ -94,9 +99,33 @@ serve(async (req: Request) => {
         },
       ],
       metadata: { projectId: job.id, kind: 'quote_selection', depositCents: String(depositCents) },
+    }
+    // hosted: Stripe's own page, which sends the customer back to the booking page afterwards.
+    // embedded: the form is drawn inside the app; when the card is accepted the page itself carries on (no redirect unless the bank asks for one).
+    if (useEmbedded) {
+      // Link is Stripe's saved-card autofill: someone who has paid through Stripe before verifies with a code and their card fills in.
+      // It is offered when it is switched on for the Stripe account; if Stripe refuses it, the form still comes up with the card alone.
+      for (const methods of [['card', 'link'], ['card']]) {
+        try {
+          const embeddedSession = await stripe.checkout.sessions.create({
+            ...base,
+            payment_method_types: methods,
+            ui_mode: 'embedded',
+            return_url: `${frontendUrl}/confirm-job?token=${confirmToken}&payment=success`,
+            redirect_on_completion: 'if_required',
+          } as unknown as Stripe.Checkout.SessionCreateParams)
+          if (embeddedSession.client_secret) return json({ clientSecret: embeddedSession.client_secret, publishableKey })
+        } catch (embeddedError) {
+          // never let the new sheet stop a payment: the next try, and finally Stripe's own page, is the safety net
+          console.error(`Embedded checkout (${methods.join('+')}) could not start:`, embeddedError)
+        }
+      }
+    }
+    const session = await stripe.checkout.sessions.create({
+      ...base,
       success_url: `${frontendUrl}/confirm-job?token=${confirmToken}&payment=success`,
       cancel_url: `${frontendUrl}/confirm-job?token=${confirmToken}&payment=cancelled`,
-    })
+    } as unknown as Stripe.Checkout.SessionCreateParams)
 
     return json({ url: session.url })
   } catch (error) {

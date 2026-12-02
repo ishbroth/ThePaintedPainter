@@ -39,6 +39,22 @@ export function getStripe(): Promise<Stripe | null> {
  */
 export const DEPOSIT_ALREADY_MARKED_PAID = 'marked-paid';
 
+/** What starting a deposit payment came back with: already paid (the test account), a form to draw in the app's own sheet, or Stripe's page to open. */
+export type DepositCheckout =
+  | { kind: 'paid' }
+  | { kind: 'embedded'; clientSecret: string; publishableKey: string }
+  | { kind: 'hosted'; url: string };
+
+/** Asks for the in-app checkout form; the server answers with the hosted page instead when the in-app one is not set up. */
+export async function startDepositCheckout(confirmToken: string): Promise<DepositCheckout | null> {
+  const { data, error } = await supabase.functions.invoke('create-checkout-session', { body: { confirmToken, embedded: true } });
+  if (!error && data?.paid) return { kind: 'paid' };
+  if (!error && data?.clientSecret && data?.publishableKey) return { kind: 'embedded', clientSecret: data.clientSecret, publishableKey: data.publishableKey };
+  if (!error && data?.url) return { kind: 'hosted', url: data.url };
+  console.error('Failed to start the deposit checkout:', error ?? data);
+  return null;
+}
+
 export async function createDepositCheckout(confirmToken: string): Promise<string | null> {
   const { data, error } = await supabase.functions.invoke('create-checkout-session', {
     body: { confirmToken },

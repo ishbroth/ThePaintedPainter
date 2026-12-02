@@ -86,3 +86,18 @@ someone else's trademark, so it's best not to use it as the store icon.
 - **Store listings.** Both stores need screenshots and a description. In-app account deletion (Apple requires it) exists under Settings.
 - **Reviewer login.** Give the store reviewers a customer test account and a painter test account in the review notes.
 - **Google Maps key.** Inside the app the pages come from `https://localhost` / `capacitor://localhost`. If the Maps key is restricted to the website, add those two as allowed referrers (or use an app key restricted by API only).
+
+## Paying the deposit inside the app (slide-up sheet)
+
+The deposit is paid in a sheet that slides up from the bottom (about two thirds of the screen) with Stripe's embedded checkout inside it, on the
+website and in the apps, so the customer never leaves the booking page (`src/components/payments/CheckoutSheet.tsx`, used by `ConfirmJob.tsx`).
+It is **off until you switch it on**: with nothing set, the old behaviour stays (Stripe's own page; in the apps, the browser sheet).
+
+To switch it on:
+1. `supabase secrets set STRIPE_PUBLISHABLE_KEY=pk_live_...` (the publishable key; it is public by design. Use `pk_test_...` with the test secret key to try it first).
+2. `supabase functions deploy create-checkout-session --no-verify-jwt`
+
+Notes: the same webhook (`checkout.session.completed`) confirms the deposit. The form offers Stripe Link (saved-card autofill) when Link is switched on in the
+Stripe Dashboard (Settings > Payment methods), then the card alone; if Stripe refuses the embedded form the function falls back to Stripe's own page, and if the
+form can't load in the page the sheet offers "Open the secure payment page". Apple Pay and Google Pay don't show inside an app's web view; customers type the
+card or use Link.

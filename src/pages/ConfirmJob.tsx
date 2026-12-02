@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { supabaseUrl, supabaseAnonKey } from '../lib/supabase';
-import { createDepositCheckout, DEPOSIT_ALREADY_MARKED_PAID } from '../lib/payments/stripe';
+import { startDepositCheckout, createDepositCheckout, DEPOSIT_ALREADY_MARKED_PAID } from '../lib/payments/stripe';
+import CheckoutSheet from '../components/payments/CheckoutSheet';
 import { goToCheckout, onResume } from '../lib/native';
 import { addDaysIso, fmtDate, fmtRange, todayIso } from '../lib/dates';
 import AddToCalendar from '../components/AddToCalendar';
@@ -45,6 +46,9 @@ const ConfirmJob = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // the in-app payment sheet (Stripe's embedded checkout) while it is up, and whether a payment just went through and the booking is being confirmed
+  const [sheet, setSheet] = useState<{ clientSecret: string; publishableKey: string } | null>(null);
+  const [justPaid, setJustPaid] = useState(false);
 
   const [windowIndex, setWindowIndex] = useState(0);
   const [startDate, setStartDate] = useState('');
@@ -81,7 +85,7 @@ const ConfirmJob = () => {
 
   // Back from Stripe: the webhook confirms the job a moment after the redirect, so poll briefly.
   useEffect(() => {
-    if (paymentStatus !== 'success' || !job || job.depositStatus === 'paid') return;
+    if ((paymentStatus !== 'success' && !justPaid) || !job || job.depositStatus === 'paid') return;
     let tries = 0;
     const id = setInterval(async () => {
       tries++;
@@ -89,7 +93,7 @@ const ConfirmJob = () => {
       if (j?.depositStatus === 'paid' || tries >= 12) clearInterval(id);
     }, 2500);
     return () => clearInterval(id);
-  }, [paymentStatus, job?.depositStatus, load]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [paymentStatus, justPaid, job?.depositStatus, load]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = async (body: Record<string, unknown>) => {
     setBusy(true);
@@ -116,16 +120,20 @@ const ConfirmJob = () => {
     setBusy(true);
     setError('');
     try {
-      const url = await createDepositCheckout(token);
-      if (!url) {
+      const checkout = await startDepositCheckout(token);
+      if (!checkout) {
         setError('We couldn\'t start checkout. Please try again in a moment.');
         return;
       }
-      if (url === DEPOSIT_ALREADY_MARKED_PAID) {
+      if (checkout.kind === 'paid') {
         await load();
         return;
       }
-      await goToCheckout(url);
+      if (checkout.kind === 'embedded') {
+        setSheet({ clientSecret: checkout.clientSecret, publishableKey: checkout.publishableKey });
+        return;
+      }
+      await goToCheckout(checkout.url);
     } catch {
       setError('Something went wrong starting checkout. Please try again.');
     } finally {
@@ -155,7 +163,7 @@ const ConfirmJob = () => {
       <h1>{paid ? 'Your project is confirmed' : 'Confirm your dates'}</h1>
 
       {paymentStatus === 'cancelled' && !paid && <p style={{ color: 'var(--accent)' }}>Payment was cancelled. You can try again below.</p>}
-      {paymentStatus === 'success' && !paid && <p style={{ color: 'var(--text-secondary)' }}>Payment received. Confirming your booking…</p>}
+      {(paymentStatus === 'success' || justPaid) && !paid && <p style={{ color: 'var(--text-secondary)' }}>Payment received. Confirming your booking…</p>}
 
       {/* ---------- PAID ---------- */}
       {paid && (
@@ -314,6 +322,23 @@ const ConfirmJob = () => {
 
           {error && <p style={{ color: 'var(--danger)' }}>{error}</p>}
         </>
+      )}
+
+      {/* the payment slides up from the bottom, inside the app; it falls back to Stripe's own page if the form can't load */}
+      {sheet && token && (
+        <CheckoutSheet
+          clientSecret={sheet.clientSecret}
+          publishableKey={sheet.publishableKey}
+          amountLabel={currency(job.depositAmount)}
+          onComplete={() => { setSheet(null); setJustPaid(true); }}
+          onClose={() => { setSheet(null); void load(); }}
+          onFallback={async () => {
+            setSheet(null);
+            const url = await createDepositCheckout(token);
+            if (url === DEPOSIT_ALREADY_MARKED_PAID) await load();
+            else if (url) await goToCheckout(url);
+          }}
+        />
       )}
     </div>
   );
