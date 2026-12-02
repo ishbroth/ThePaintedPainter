@@ -18471,11 +18471,11 @@ function parseClosetKinds(text) {
   take("reach", new RegExp("\\b" + CLOSET_N + "\\s+" + SOFT + "(?:standard|regular|normal|average|medium|typical|ordinary|mid[\\s-]?sized?)\\s+(?:ones?|closets?)\\b", "g"), true);
   take("large", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:(?:large|big|huge|oversized|giant|master)\\s+walk[\\s-]?ins?(?:\\s+closets?)?|dressing[\\s-]?rooms?)", "g"), true);
   take("walkin", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?walk[\\s-]?ins?(?:\\s+closets?)?", "g"), true);
-  take("small", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:(?:coat|linen|pantry|broom|utility|hall(?:way)?|small|tiny|little|shallow|storage|entry)\\s+closets?|pantr(?:y|ies))", "g"), true);
+  take("small", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:(?:(?:small|tiny|little|big|large)\\s+)?(?:coat|linen|pantry|broom|utility|hall(?:way)?|small|tiny|little|shallow|storage|entry)\\s+closets?|pantr(?:y|ies))", "g"), true);
   take("reach", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:standard|regular|normal|average|bedroom|reach[\\s-]?in|typical|ordinary)\\s+closets?", "g"), true);
   take("reach", new RegExp("\\b" + CLOSET_N + "\\s+(?:standard|regular|normal|average|reach[\\s-]?in|typical)\\b(?!\\s+(?:doors?|rooms?))", "g"), true);
-  take("small", new RegExp("\\b" + CLOSET_N + "\\s+(?:small|tiny|little|coat|linen|pantry)\\b(?!\\s+(?:doors?|rooms?))", "g"), true);
-  take("walkin", new RegExp("\\b" + CLOSET_N + "\\s+(?:big|large|huge|roomy|spacious|oversized)\\b(?!\\s+(?:doors?|rooms?|windows?))", "g"), true);
+  take("small", new RegExp("\\b" + CLOSET_N + "\\s+(?:small|tiny|little|coat|linen|pantry)\\b(?!\\s+(?:doors?|rooms?|windows?|coat|linen|pantry|broom|utility|hall(?:way)?|storage|entry|walk|closets?))", "g"), true);
+  take("walkin", new RegExp("\\b" + CLOSET_N + "\\s+(?:big|large|huge|roomy|spacious|oversized)\\b(?!\\s+(?:doors?|rooms?|windows?|coat|linen|pantry|broom|utility|hall(?:way)?|storage|entry|walk|closets?))", "g"), true);
   take("reach", new RegExp("\\b" + CLOSET_N + "\\s+closets?\\b", "g"), false);
   return Object.keys(kinds).length > 0 ? { kinds, typed } : null;
 }

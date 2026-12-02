@@ -18449,9 +18449,7 @@ function parseCabinetCondition(text, answering) {
   if (answering && /\b(?:good (?:shape|condition)|great (?:shape|condition)|fine|smooth|no (?:damage|issues?|problems?|chips?)|pretty good|decent|like new|clean|nothing)\b/.test(t2)) return "good";
   return null;
 }
-function stripExamples(text) {
-  return text.replace(/"[^"]{1,200}"|\u201c[^\u201d]{1,200}\u201d/g, " ").replace(/\b(?:answers?|replies|responses?|something|things?|words?|phrases?)\s+like\b[^.?!]*/gi, " ").replace(/\b(?:such as|for example|for instance|e\.g\.)\s[^.?!]*/gi, " ");
-}
+var stripExamples = (text) => text;
 var CLOSET_N = "(\\d{1,2}|an?|one|two|three|four|five|six|seven|eight|nine|ten|a couple of|couple of|couple)";
 var CLOSET_NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, couple: 2, "couple of": 2, "a couple of": 2 };
 function parseClosetKinds(text) {
@@ -18467,12 +18465,17 @@ function parseClosetKinds(text) {
       return " ";
     });
   };
+  const SOFT = "(?:(?:sort|kind) of |fairly |pretty |really |rather |a bit |somewhat |very )?";
+  take("walkin", new RegExp("\\b" + CLOSET_N + "\\s+" + SOFT + "(?:big|large|huge|roomy|spacious|oversized|bigger|larger)\\s+(?:ones?|closets?)\\b", "g"), true);
+  take("small", new RegExp("\\b" + CLOSET_N + "\\s+" + SOFT + "(?:small|tiny|little|narrow|shallow|smaller)\\s+(?:ones?|closets?)\\b", "g"), true);
+  take("reach", new RegExp("\\b" + CLOSET_N + "\\s+" + SOFT + "(?:standard|regular|normal|average|medium|typical|ordinary|mid[\\s-]?sized?)\\s+(?:ones?|closets?)\\b", "g"), true);
   take("large", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:(?:large|big|huge|oversized|giant|master)\\s+walk[\\s-]?ins?(?:\\s+closets?)?|dressing[\\s-]?rooms?)", "g"), true);
   take("walkin", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?walk[\\s-]?ins?(?:\\s+closets?)?", "g"), true);
   take("small", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:(?:coat|linen|pantry|broom|utility|hall(?:way)?|small|tiny|little|shallow|storage|entry)\\s+closets?|pantr(?:y|ies))", "g"), true);
   take("reach", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:standard|regular|normal|average|bedroom|reach[\\s-]?in|typical|ordinary)\\s+closets?", "g"), true);
   take("reach", new RegExp("\\b" + CLOSET_N + "\\s+(?:standard|regular|normal|average|reach[\\s-]?in|typical)\\b(?!\\s+(?:doors?|rooms?))", "g"), true);
   take("small", new RegExp("\\b" + CLOSET_N + "\\s+(?:small|tiny|little|coat|linen|pantry)\\b(?!\\s+(?:doors?|rooms?))", "g"), true);
+  take("walkin", new RegExp("\\b" + CLOSET_N + "\\s+(?:big|large|huge|roomy|spacious|oversized)\\b(?!\\s+(?:doors?|rooms?|windows?))", "g"), true);
   take("reach", new RegExp("\\b" + CLOSET_N + "\\s+closets?\\b", "g"), false);
   return Object.keys(kinds).length > 0 ? { kinds, typed } : null;
 }
@@ -23251,7 +23254,7 @@ var TOPICS = [
   {
     id: "interior_stories",
     priority: 23.3,
-    relevant: (c2) => (c2.projectType === "interior" || c2.projectType === "both") && c2.interiorScope === "whole_house" && !c2.stories && !c2.unitDwelling && !isCommercialLike(c2) && c2.propertyType !== "multi_unit" && !isNarrowInteriorJob(c2),
+    relevant: (c2) => (c2.projectType === "interior" || c2.projectType === "both") && c2.interiorScope === "whole_house" && !c2.stories && !isCommercialLike(c2) && c2.propertyType !== "multi_unit" && !isNarrowInteriorJob(c2),
     alreadyAnswered: (c2) => !!c2.stories,
     ask: (c2) => pick2(["Is it a one-story place, or two?", "One level, or two stories?"], seed(c2)),
     clarify: () => "A two-story home means a stairwell to paint too \u2014 tall walls, and usually a railing \u2014 which is more work than the same square footage on one level.",
@@ -26279,10 +26282,6 @@ async function processMessage(state, trimmed, customerId) {
     if (listsAll && !ruledOut2 && (ctxWithExplicit.projectType ?? state.ctx.projectType) !== "exterior" && !state.ctx.surfacesAddressed) {
       Object.assign(ctxWithExplicit, { interiorWalls: "yes", interiorCeilings: "yes", interiorTrim: "yes", interiorDoors: "some", doorsIncluded: true, surfacesAddressed: true });
     }
-  }
-  if (!state.ctx.unitDwelling && /\b(?:apartment|apt\.?|condo(?:minium)?|studio|the unit|my unit|rental unit)\b/i.test(trimmed)) {
-    ctxWithExplicit.unitDwelling = true;
-    if (!ctxWithExplicit.stories && !state.ctx.stories) ctxWithExplicit.stories = 1;
   }
   {
     const out = /\b(?:no|not|without|skip|exclud\w+|don'?t (?:need|want|have)|except(?: for)?)\b[^.,;]{0,14}\b(?:kitchen |bathroom |bath )?(?:cabinets?|cabinetry|vanit(?:y|ies))\b/i.test(trimmed);
