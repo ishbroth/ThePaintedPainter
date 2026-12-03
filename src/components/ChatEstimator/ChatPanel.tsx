@@ -15,8 +15,8 @@ import {
 import { hapticLight } from '../../lib/haptics';
 import { CHAT_STATE_KEY, QUOTE_EXPIRES_KEY, QUOTE_RESULT_KEY, PRICE_HOLD_MINUTES, startedFromHomeReload, clearEstimatorSession, isExpiredFinishedChat, readWorkWithAgain, clearWorkWithAgain } from '../../lib/chatEstimator/persistence';
 import { composerPrompt, GENERIC_PROMPT } from '../../lib/promptHints';
-import { isTTSSupported, speak, stopSpeaking, setupSpeechUnlock, prefetchSpeech, waitForSpeechEnd } from '../../lib/textToSpeech';
-import { isVoiceInputSupported, startVoiceTurn, stopVoiceTurn } from '../../lib/voiceInput';
+import { isTTSSupported, speak, stopSpeaking, setupSpeechUnlock, prefetchSpeech, waitForSpeechEnd, isSpeakingNow, getSpokenNow } from '../../lib/textToSpeech';
+import { isVoiceInputSupported, startVoiceTurn, stopVoiceTurn, isBargeInSupported, lastTurnWasRestart, releaseVoiceSession } from '../../lib/voiceInput';
 import { noteFor } from '../../lib/chatEstimator/promptNotes';
 import { uploadQuotePhoto, analyzeQuotePhoto } from '../../lib/chatEstimator/photoUpload';
 import PhotoPopup from './PhotoPopup';
@@ -259,7 +259,7 @@ const ChatPanel = () => {
   useEffect(
     () => () => {
       voiceModeRef.current = false;
-      void stopVoiceTurn();
+      void stopVoiceTurn().then(releaseVoiceSession);
     },
     [],
   );
@@ -473,17 +473,24 @@ const ChatPanel = () => {
    * then wait for that reply to be spoken before going again. Keeps going until voice mode is turned off.
    */
   async function runVoiceLoop() {
+    const canBarge = ttsSupported && isBargeInSupported();
     while (voiceModeRef.current) {
-      if (ttsSupported) await waitForSpeechEnd();
+      // On an iPhone the microphone opens while the voice is still talking, so a person can answer without waiting; anywhere else (or if the
+      // voice is not speaking) it waits for the voice to finish first, as before.
+      const talkOver = canBarge && isSpeakingNow();
+      if (ttsSupported && !talkOver) await waitForSpeechEnd();
       if (!voiceModeRef.current) break;
 
       // The keypad is left as it is: a tap into the typing line opens it, and it stays up while the app talks and listens (the window is
       // sized to sit above it, see the keypad layout effect), so it never vanishes in the middle of the conversation.
       setVoiceListening(true);
       const turnStartedAt = Date.now();
-      const heard = await startVoiceTurn((partial) => {
-        if (composerRef.current) composerRef.current.textContent = partial;
-      });
+      const heard = await startVoiceTurn(
+        (partial) => {
+          if (composerRef.current) composerRef.current.textContent = partial;
+        },
+        talkOver ? { isSpeaking: isSpeakingNow, spoken: getSpokenNow, onBargeIn: () => stopSpeaking() } : undefined,
+      );
       setVoiceListening(false);
       if (composerRef.current) composerRef.current.textContent = '';
       if (!voiceModeRef.current) break;
@@ -492,7 +499,7 @@ const ChatPanel = () => {
       if (!text) {
         // nothing understood (or it was stopped) — listen again rather than send nothing. A turn that ends almost at once with nothing (the phone's
         // recognizer busy or refusing) waits a moment first, so it can't spin in a tight loop.
-        if (Date.now() - turnStartedAt < 600) await new Promise((r) => setTimeout(r, 1000));
+        if (Date.now() - turnStartedAt < 600 && !lastTurnWasRestart()) await new Promise((r) => setTimeout(r, 1000));
         continue;
       }
 
@@ -516,7 +523,7 @@ const ChatPanel = () => {
       voiceModeRef.current = false;
       setVoiceMode(false);
       setVoiceListening(false);
-      void stopVoiceTurn();
+      void stopVoiceTurn().then(releaseVoiceSession);
       return;
     }
     if (!readAloudRef.current) toggleReadAloud(); // a hands-free conversation has to talk back

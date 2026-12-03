@@ -204,6 +204,7 @@ export function prepareVoice(): void {
  */
 export function speak(text: string): Promise<void> {
   lastSpeakAt = Date.now();
+  lastSpokenCore = forVoice(text);
   // Phones and tablets get the natural server voice when it is set up (their built-in voices sound robotic); otherwise the built-in one.
   if (isPhoneLike() && neuralVoiceAvailable()) {
     // This runs inside the tap that asked for speech: unlock the audio element right here (a no-op once unlocked), so the
@@ -251,6 +252,17 @@ function isPhoneLike(): boolean {
 
 /** When the last speak() was called: speech takes a moment to begin, and that moment still counts as "speaking". */
 let lastSpeakAt = 0;
+/** The words the voice is saying (or last said): what the microphone will hear back, so it can be told apart from a person. */
+let lastSpokenCore = '';
+export function getSpokenNow(): string {
+  return lastSpokenCore;
+}
+
+/** True while the voice is speaking, or about to (the moment before the audio starts counts). */
+export function isSpeakingNow(): boolean {
+  const web = isTTSSupported() && (window.speechSynthesis.speaking || window.speechSynthesis.pending);
+  return web || isNeuralBusy() || Date.now() - lastSpeakAt < 1500;
+}
 
 /** Starts getting the audio for this text ready (phones with the server voice), so it plays the instant it is needed. */
 export function prefetchSpeech(text: string): void {
@@ -264,9 +276,7 @@ export async function waitForSpeechEnd(maxMs = 120000): Promise<void> {
   const started = Date.now();
   while (Date.now() - started < maxMs) {
     await new Promise((r) => window.setTimeout(r, 250));
-    const web = isTTSSupported() && (window.speechSynthesis.speaking || window.speechSynthesis.pending);
-    const startingUp = Date.now() - lastSpeakAt < 1500;
-    if (!web && !isNeuralBusy() && !startingUp) return;
+    if (!isSpeakingNow()) return;
   }
 }
 

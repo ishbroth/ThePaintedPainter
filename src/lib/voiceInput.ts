@@ -21,6 +21,8 @@
 import { LocalSpeech } from 'local-speech-plugin';
 import { isNativeApp } from './platform';
 import { isRealSpeech } from './speechFilter';
+import { isBargeIn, stripEcho } from './bargeIn';
+import { Capacitor } from '@capacitor/core';
 
 export type VoicePermission = 'granted' | 'denied' | 'prompt';
 
@@ -71,12 +73,41 @@ const PAUSE_COMMIT_MS = 1800;
  * been heard so far, so the caller can show it live. Resolves with the final text (empty string if nothing was
  * understood, e.g. the person said nothing before giving up).
  */
-export async function startVoiceTurn(onPartial: (text: string) => void): Promise<string> {
+/** For a turn that starts while the voice is still speaking: how to tell, and what to do when a person talks over it. */
+export interface BargeOptions {
+  isSpeaking: () => boolean;
+  /** The words the voice is saying now. */
+  spoken: () => string;
+  /** A person started talking over it: stop the voice. */
+  onBargeIn: () => void;
+}
+
+let lastRestart = false;
+/** True when the last turn was ended on purpose because the voice finished with nobody talking over it, so the next one starts at once. */
+export function lastTurnWasRestart(): boolean {
+  return lastRestart;
+}
+
+export async function startVoiceTurn(onPartial: (text: string) => void, barge?: BargeOptions): Promise<string> {
   if (!(await isVoiceInputSupported())) return '';
   if ((await ensureVoicePermission()) !== 'granted') return '';
   if (listening) await stopVoiceTurn();
 
   listening = true;
+  lastRestart = false;
+  // With the voice still speaking, nothing counts until a person is heard over it. If the voice finishes first, that was only its own words coming
+  // back through the microphone, so the turn is ended and a fresh one begins.
+  let bargedIn = !barge;
+  let spokenAtBarge = '';
+  let restarted = false;
+  const watch = barge
+    ? window.setInterval(() => {
+        if (!bargedIn && !barge.isSpeaking()) {
+          restarted = true;
+          void stopVoiceTurn();
+        }
+      }, 250)
+    : null;
   let pauseTimer: ReturnType<typeof setTimeout> | null = null;
   const clearPauseTimer = () => {
     if (pauseTimer !== null) clearTimeout(pauseTimer);
@@ -86,7 +117,14 @@ export async function startVoiceTurn(onPartial: (text: string) => void): Promise
     const text = data.matches?.[0];
     // a stray "the" or "uh" from the room is not someone talking: it is not shown, and it does not start the pause timer
     if (!text || !isRealSpeech(text)) return;
-    onPartial(text);
+    if (!bargedIn && barge) {
+      const spoken = barge.spoken();
+      if (!isBargeIn(text, spoken)) return; // the voice's own words, or a stray sound
+      bargedIn = true;
+      spokenAtBarge = spoken;
+      barge.onBargeIn();
+    }
+    onPartial(spokenAtBarge ? stripEcho(text, spokenAtBarge) : text);
     // every new word pushes the pause-commit back out; once the words stop coming, this is what actually ends the turn
     clearPauseTimer();
     pauseTimer = setTimeout(() => {
@@ -97,14 +135,39 @@ export async function startVoiceTurn(onPartial: (text: string) => void): Promise
   try {
     const { matches } = await LocalSpeech.start({ language: 'en-US' });
     const heard = matches?.[0] ?? '';
-    return isRealSpeech(heard) ? heard : ''; // only noise heard: nothing was said, so listen again
+    if (restarted) {
+      lastRestart = true;
+      return '';
+    }
+    if (!bargedIn) return ''; // the turn ended while only the voice had been heard
+    const clean = spokenAtBarge ? stripEcho(heard, spokenAtBarge) : heard;
+    return isRealSpeech(clean) ? clean : ''; // only noise heard: nothing was said, so listen again
   } catch {
     return '';
   } finally {
+    if (watch !== null) window.clearInterval(watch);
     clearPauseTimer();
     listening = false;
     await partialHandle?.remove().catch(() => {});
     partialHandle = null;
+  }
+}
+
+/** Whether talking over the voice is on: the iPhone app (its voice processing takes the app's own voice out of what the microphone hears). */
+export function isBargeInSupported(): boolean {
+  try {
+    return isNativeApp() && Capacitor.getPlatform() === 'ios' && localStorage.getItem('tpp-barge-in') !== 'off';
+  } catch {
+    return false;
+  }
+}
+
+/** Lets go of the phone's audio session once voice mode is over (the app keeps it open while talking so the voice is never cut off). */
+export async function releaseVoiceSession(): Promise<void> {
+  try {
+    await LocalSpeech.release();
+  } catch {
+    // nothing held, or not supported
   }
 }
 

@@ -19,7 +19,8 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "checkPermissions", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "requestPermissions", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "release", returnType: CAPPluginReturnPromise)
     ]
 
     private let audioEngine = AVAudioEngine()
@@ -30,6 +31,8 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
     private var lastHeard = ""
     /** True from the moment the microphone is open until the turn is torn down; keeps the clean-up from running twice for one turn. */
     private var turnActive = false
+    /** True while the audio session is held open as play-and-record between turns, so the app's voice keeps playing and can be talked over. */
+    private var sessionIsPlayAndRecord = false
 
     /** Words an answer to the estimator is likely to contain. Handing them to the engine biases it toward real answers over room noise. */
     private static let answerVocabulary: [String] = [
@@ -144,6 +147,7 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
 
+        sessionIsPlayAndRecord = voiceProcessing
         var started = beginListening()
         if !started && voiceProcessing {
             // voice processing would not start here: switch it off, put the audio session back the plain way, and listen without it
@@ -151,6 +155,7 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
             try? inputNode.setVoiceProcessingEnabled(false)
             try? session.setCategory(.record, mode: .measurement, options: .duckOthers)
             try? session.setActive(true, options: .notifyOthersOnDeactivation)
+            sessionIsPlayAndRecord = false
             started = beginListening()
         }
         if !started {
@@ -182,6 +187,20 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve()
     }
 
+    /** Voice mode is over: put the phone's audio back to playback only and let the session go. */
+    @objc func release(_ call: CAPPluginCall) {
+        endTurn(resolveWith: lastHeard)
+        if sessionIsPlayAndRecord {
+            sessionIsPlayAndRecord = false
+            let session = AVAudioSession.sharedInstance()
+            try? audioEngine.inputNode.setVoiceProcessingEnabled(false)
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            try? session.setCategory(.playback, mode: .default, options: [])
+            try? session.setActive(true)
+        }
+        call.resolve()
+    }
+
     /** Tears down the engine/session and, if a start() call is still waiting, resolves it. Safe to call when nothing is running. */
     private func endTurn(resolveWith matches: String?) {
         // Cancelling the recognition task makes the engine call back once more a moment later, which used to run this whole clean-up a second time
@@ -199,7 +218,8 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         // Listening switched the phone's audio to record-only, and that stays in force after the microphone is closed: with nothing
         // set back, the app's own spoken replies (played right after a turn) came out silent. Put it back to playback so the voice
         // is heard again, then the next turn switches to recording itself.
-        if wasRunning {
+        // (With play-and-record held open the voice already plays through it, and that is what lets a person talk over the voice; release() puts it back.)
+        if wasRunning && !sessionIsPlayAndRecord {
             let session = AVAudioSession.sharedInstance()
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
             try? session.setCategory(.playback, mode: .default, options: [])

@@ -55,6 +55,11 @@ public class LocalSpeechPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void release(PluginCall call) {
+        call.resolve(); // nothing is held open on Android
+    }
+
+    @PluginMethod
     public void stop(PluginCall call) {
         main.post(() -> {
             final PluginCall turn = activeCall;

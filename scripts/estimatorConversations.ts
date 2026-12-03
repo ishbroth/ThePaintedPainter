@@ -12,6 +12,7 @@ import { STANDARD_ROOMS } from '../src/lib/surfaceAreaEngine.ts';
 import { answeredEarlier, fillFromTranscript } from '../src/lib/chatEstimator/transcriptCheck.ts';
 import { parseClosetKinds } from '../src/lib/chatEstimator/items.ts';
 import { isRealSpeech } from '../src/lib/speechFilter.ts';
+import { isBargeIn, stripEcho } from '../src/lib/bargeIn.ts';
 import { promptParts } from '../src/lib/promptParts.ts';
 import { noteFor } from '../src/lib/chatEstimator/promptNotes.ts';
 import { spokenDigitsToNumbers } from '../src/lib/chatEstimator/spokenDigits.ts';
@@ -864,6 +865,13 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
     check('late changes (inside): "wait, paint the inside of the cabinets too"', (await ti('wait, paint the inside of the cabinets too')).cabinetScope === 'inside_too', '');
     check('late changes (inside): "actually there are 6 chairs"', (await ti('actually there are 6 chairs')).chairCount === 6, '');
   }
+
+  // talking over the voice: the app's own words coming back through the microphone are not a person, a real answer is
+  const said = 'Are the kitchen cabinets part of this too?';
+  check('barge-in: the app\'s own words heard back are not an interruption', !isBargeIn('are the kitchen cabinets', said) && !isBargeIn('kitchen cabinets part of this', said) && !isBargeIn('the', said), '');
+  check('barge-in: a person answering over the voice is', isBargeIn('no we are skipping those', said) && isBargeIn('yes', said) && isBargeIn('no', said) && isBargeIn('just the walls please', said), '');
+  check('barge-in: a stray single word is not', !isBargeIn('hello', said) && !isBargeIn('um', said), '');
+  check('barge-in: the voice\'s words are removed from the start of what was heard', stripEcho('are the kitchen cabinets part of this too yes please', said) === 'yes please' && stripEcho('no', said) === 'no' && stripEcho('are the kitchen cabinets', said) === 'cabinets', stripEcho('are the kitchen cabinets part of this too yes please', said));
 
   // an insult early on is answered once, kindly, and set aside at that moment: the price at the end is not stopped by it a second time
   const rude3 = await play(['a deck', '600 sq ft', 'screw you', 'on the ground']);

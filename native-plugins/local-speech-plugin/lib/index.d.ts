@@ -16,6 +16,8 @@ export interface LocalSpeechPlugin {
   start(options?: { language?: string }): Promise<{ matches?: string[] }>;
   /** Ends the current turn early. */
   stop(): Promise<void>;
+  /** Lets go of the phone's audio session when voice mode is over (iPhone: it is held open between turns so the app's voice is never cut off). */
+  release(): Promise<void>;
   /** Fires repeatedly while listening, with the best transcript heard so far. */
   addListener(
     eventName: 'partialResults',
