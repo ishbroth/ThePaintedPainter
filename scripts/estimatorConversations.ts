@@ -741,6 +741,53 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
     check('addition: "wait, I forgot to mention, also include the garage door" adds it', add.state.ctx.garageDoor !== 'none', String(add.state.ctx.garageDoor));
   }
 
+  // changing something said earlier, found by the word the customer uses ("on second thought", "wait", "actually"...), near the end of the interview
+  {
+    const answerTo = (b: string): string => {
+      b = b.toLowerCase();
+      if (/which surfaces/.test(b)) return 'walls, ceilings, trim and doors';
+      if (/trim.*(include|cover)/.test(b)) return 'baseboards and door trim';
+      if (/kitchen cabinets/.test(b)) return 'no cabinets';
+      if (/closets/.test(b) && /how many/.test(b)) return '3 standard closets';
+      if (/closets/.test(b)) return 'yes';
+      if (/how many doors/.test(b)) return '8';
+      if (/paint in mind|choose/.test(b)) return 'standard paint';
+      if (/same color|something new|changing it up/.test(b)) return 'same color';
+      if (/zip/.test(b)) return '92109';
+      if (/timeline|when would/.test(b)) return 'in a month, vacant';
+      return 'no';
+    };
+    let late = makeInitialState();
+    let ln = 'I need the inside of my house painted, 3 bedrooms, 2 bathrooms, 1600 sq ft, one story';
+    for (let i = 0; i < 40; i++) {
+      late = (await handleUserMessage(late, ln)).state;
+      const last = late.history.filter((m) => m.role === 'bot').pop()!.text;
+      if (/anything else/i.test(last)) break;
+      ln = answerTo(last);
+    }
+    const c0 = late.ctx as unknown as Record<string, unknown>;
+    check('late changes: the interview reaches its last question', /anything else/i.test(late.history.filter((m) => m.role === 'bot').pop()!.text) && c0.closetCount === 3, String(c0.closetCount));
+    const t = async (msg: string) => (await handleUserMessage(late, msg)).state;
+    const d = (await t('on second thought, make it 12 doors')).ctx as unknown as Record<string, unknown>;
+    check('late changes: "on second thought, make it 12 doors" changes the door count', d.doorCount === 12, String(d.doorCount));
+    const cl = (await t('wait, there are actually 5 closets')).ctx as unknown as Record<string, unknown>;
+    check('late changes: "wait, there are actually 5 closets" changes the closets', cl.closetCount === 5, String(cl.closetCount));
+    const pa = (await t('actually i want premium paint')).ctx as unknown as Record<string, unknown>;
+    check('late changes: "actually I want premium paint" replaces standard', pa.paintGrade === 'premium', String(pa.paintGrade));
+    const cab = await t('on second thought, include the cabinets');
+    check('late changes: "on second thought, include the cabinets" puts them in and asks about them', (cab.ctx as unknown as Record<string, unknown>).cabinets !== 'none' && /cabinet/i.test(cab.history[cab.history.length - 1].text), cab.history[cab.history.length - 1].text);
+    const col = (await t('wait, make the color different')).ctx as unknown as Record<string, unknown>;
+    check('late changes: "wait, make the color different" changes the color', col.interiorColorChange === 'different', String(col.interiorColorChange));
+    const ce = (await t('on second thought, no ceilings')).ctx as unknown as Record<string, unknown>;
+    check('late changes: "on second thought, no ceilings" takes them off', ce.interiorCeilings === 'no', String(ce.interiorCeilings));
+    const redo = await t('wait, lets redo the closets');
+    check('late changes: "lets redo the closets" asks the closet question again', /how many closets/i.test(redo.history[redo.history.length - 1].text) && redo.lastBotTopic?.id === 'closet_count', redo.history[redo.history.length - 1].text);
+    const occ = (await t('actually it is not vacant, we live here')).ctx as unknown as Record<string, unknown>;
+    check('late changes: "it is not vacant, we live here" changes the occupancy', occ.occupancy === 'furnished', String(occ.occupancy));
+    const ask = await t('hold on, i want to change something');
+    check('late changes: "I want to change something" shows what is on record and asks what', /what i have so far/i.test(ask.history[ask.history.length - 1].text) && /what would you like to change/i.test(ask.history[ask.history.length - 1].text), ask.history[ask.history.length - 1].text);
+  }
+
   // an insult early on is answered once, kindly, and set aside at that moment: the price at the end is not stopped by it a second time
   const rude3 = await play(['a deck', '600 sq ft', 'screw you', 'on the ground']);
   check('review: an insult is answered once and set aside right away', /keep this friendly/i.test(rude3.turns[2]) && rude3.state.history.some((m) => m.role === 'user' && m.text === 'screw you' && m.setAside), rude3.turns[2]);

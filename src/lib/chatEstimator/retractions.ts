@@ -63,6 +63,10 @@ export function readRetraction(text: string): Retraction | null {
   const low = text.toLowerCase();
   const cue = RETRACT_CUE.test(low);
   if (!cue) return null;
+  // "on second thought" and "I changed my mind" can go either way: only a message that also says no / skip / without / leave out takes something off.
+  // ("On second thought, include the closets" or "I changed my mind, make it 12 doors" is a change, handled as a correction.)
+  const undecided = /\b(?:on second thought|second thoughts?|i\s+(?:changed|change|am changing)\s+my mind|changing my mind)\b/.test(low) && !/\b(?:never\s?mind|forget|scratch|cancel|strike)\b/.test(low);
+  if (undecided && !/\b(?:no|not|none|don'?t|do not|skip|without|leave (?:it|them|that)? ?out|leave out|remove|take (?:it|them|that) (?:out|off)|drop|nix)\b/.test(low)) return null;
   // the most specific thing named (the list goes from specific to general: "closet shelves" before "closets")
   for (const t of TARGETS) {
     if (!t.re.test(low)) continue;

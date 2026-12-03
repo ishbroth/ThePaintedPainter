@@ -469,14 +469,16 @@ export function extractAccessSignals(text: string): {
   asap: boolean;
 } {
   const t = text.toLowerCase();
+  // "it's not vacant, we live here": a negated "vacant" or "empty" means someone is there
+  const notVacant = /\b(?:not|isn'?t|is not|no longer|wasn'?t)\s+(?:vacant|empty)\b/.test(t);
   return {
     // Bare "occupied" matters here, not just descriptive phrasing — it's
     // literally one of this topic's own suggested chip labels ("Vacant" /
     // "Furnished" / "Occupied"), so a customer just answering with that
     // exact word must register, not just longer phrases like "we live here".
-    occupied: /\b(occupied|we live|i live|living here|lived[\s-]?in|live in it|we'?re still (?:here|in)|kids at home|pets at home|people living)\b/.test(t),
+    occupied: notVacant || /\b(occupied|we live|i live|living here|lived[\s-]?in|live in it|we'?re still (?:here|in)|kids at home|pets at home|people living)\b/.test(t),
     furnished: /\b(furnished|furniture in|moved in|all our stuff)\b/.test(t),
-    vacant: /\b(vacant|empty|no one lives|not moved in|before we move)\b/.test(t),
+    vacant: !notVacant && /\b(vacant|empty|no one lives|not moved in|before we move)\b/.test(t),
     asap: /\b(asap|urgent|as soon as possible|this week|by (?:next )?weekend|rush)\b/.test(t),
   };
 }

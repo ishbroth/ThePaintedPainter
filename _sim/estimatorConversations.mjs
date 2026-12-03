@@ -17290,14 +17290,15 @@ function extractDamageSignals(text) {
 }
 function extractAccessSignals(text) {
   const t2 = text.toLowerCase();
+  const notVacant = /\b(?:not|isn'?t|is not|no longer|wasn'?t)\s+(?:vacant|empty)\b/.test(t2);
   return {
     // Bare "occupied" matters here, not just descriptive phrasing — it's
     // literally one of this topic's own suggested chip labels ("Vacant" /
     // "Furnished" / "Occupied"), so a customer just answering with that
     // exact word must register, not just longer phrases like "we live here".
-    occupied: /\b(occupied|we live|i live|living here|lived[\s-]?in|live in it|we'?re still (?:here|in)|kids at home|pets at home|people living)\b/.test(t2),
+    occupied: notVacant || /\b(occupied|we live|i live|living here|lived[\s-]?in|live in it|we'?re still (?:here|in)|kids at home|pets at home|people living)\b/.test(t2),
     furnished: /\b(furnished|furniture in|moved in|all our stuff)\b/.test(t2),
-    vacant: /\b(vacant|empty|no one lives|not moved in|before we move)\b/.test(t2),
+    vacant: !notVacant && /\b(vacant|empty|no one lives|not moved in|before we move)\b/.test(t2),
     asap: /\b(asap|urgent|as soon as possible|this week|by (?:next )?weekend|rush)\b/.test(t2)
   };
 }
@@ -21912,6 +21913,8 @@ function readRetraction(text) {
   const low = text.toLowerCase();
   const cue = RETRACT_CUE.test(low);
   if (!cue) return null;
+  const undecided = /\b(?:on second thought|second thoughts?|i\s+(?:changed|change|am changing)\s+my mind|changing my mind)\b/.test(low) && !/\b(?:never\s?mind|forget|scratch|cancel|strike)\b/.test(low);
+  if (undecided && !/\b(?:no|not|none|don'?t|do not|skip|without|leave (?:it|them|that)? ?out|leave out|remove|take (?:it|them|that) (?:out|off)|drop|nix)\b/.test(low)) return null;
   for (const t2 of TARGETS) {
     if (!t2.re.test(low)) continue;
     return { patch: t2.patch, answered: t2.answered, excluded: t2.excluded, label: t2.label };
@@ -25984,7 +25987,7 @@ async function understand(trimmed, state) {
 }
 var BACK_UP_RE = /^(back\s*up|go\s*back|undo(?:\s+that)?|previous\s+question)[\s.!?]*$/i;
 var HOLD_RE = /^\s*(?:wait|hold on|hold up|hang on|one (?:sec|second|moment|minute)|just a (?:sec|second|moment|minute)|give me a (?:sec|second|moment|minute)|let me think)(?:\s+(?:a\s+)?(?:sec|second|moment|minute))?\s*[.!]*\s*$/i;
-var CORRECTION_CUE = /\b(actually|correction|correct (?:that|myself)|let me correct|oh wait|wait,|wait,? no|no,? wait|sorry,|i meant|i mean|make that|change (?:it|that|the|my)|should (?:be|say)|instead|not [\w ]{0,20} but|never ?mind|scratch that|forget that|my bad|that'?s (?:wrong|not right|incorrect)|(?:is|it'?s|are) (?:really|actually)|no,?\s+(?:it'?s|its|the [\w ]{1,18}? (?:is|was)))\b/i;
+var CORRECTION_CUE = /\b(actually|on second thought|second thoughts?|correction|switch (?:it|that|them|the) to|rather|correct (?:that|myself)|let me correct|oh wait|wait,|wait,? no|no,? wait|sorry,|i meant|i mean|make that|change (?:it|that|the|my)|should (?:be|say)|instead|not [\w ]{0,20} but|never ?mind|scratch that|forget that|my bad|that'?s (?:wrong|not right|incorrect)|(?:is|it'?s|are) (?:really|actually)|no,?\s+(?:it'?s|its|the [\w ]{1,18}? (?:is|was)))\b/i;
 function snapshotOf(state) {
   return {
     ctx: state.ctx,
@@ -26066,6 +26069,8 @@ async function handleUserMessage(state, userText, customerId) {
     return { state: restored, done: null };
   }
   const preTurnSnapshot = snapshotOf(state);
+  const changed = await correctEarlierAnswer(state, trimmed, customerId);
+  if (changed) return { ...changed, state: { ...changed.state, undoSnapshot: preTurnSnapshot } };
   const result = await processMessage(state, trimmed, customerId);
   let after = result.state;
   const conflictTopic = findTopic("resolve_conflict");
@@ -26091,6 +26096,141 @@ function tagQuestion(s, from) {
     return { ...s, history };
   }
   return s;
+}
+var CHANGE_CUE = /\b(?:on second thought|second thoughts?|actually|wait|oh wait|hold on|correction|i meant|i mean|change (?:it|that|them|the|my)|switch (?:it|that|them|the)|make (?:it|that|them|the)|instead|rather|let'?s (?:change|redo|switch|go with)|scratch that|never ?mind|my bad|that'?s (?:wrong|not right)|not [\w ]{0,20} but)\b/i;
+var CORRECTION_TOPICS = [
+  { re: /\bshel(?:f|ves|ving)\b/i, ids: ["closet_shelves"] },
+  { re: /\bclosets?\b/i, ids: ["closet_count", "closets_included"], excluded: "closets" },
+  { re: /\bcabinet(?:s|ry)?\b|\bvanit(?:y|ies)\b/i, ids: ["cabinet_count", "upsell_cabinets"], excluded: "cabinets" },
+  { re: /\b(?:garage|front|entry|entrance|exterior|patio|french)\s+doors?\b/i, ids: [] },
+  { re: /\bdoors?\b/i, ids: ["door_count", "upsell_doors"], excluded: "doors" },
+  { re: /\bwindows?\b/i, ids: ["window_count"] },
+  { re: /\b(?:popcorn|textured|knockdown|orange peel)\b/i, ids: ["ceiling_type"] },
+  { re: /\bceilings?\b[^.?!]*\b(?:\d+\s*(?:ft|feet|foot)|tall|high|height)\b|\b\d+\s*(?:ft|feet|foot)\s+ceilings?\b|ceiling height/i, ids: ["ceiling_height"] },
+  { re: /\bceilings?\b/i, ids: ["upsell_ceilings"], excluded: "ceilings" },
+  { re: /\b(?:baseboards?|trim)\b/i, ids: ["trim_door_finish", "upsell_trim"], excluded: "trim" },
+  { re: /\b(?:colou?rs?|repaint(?:ing)?|same colou?r|different colou?r)\b/i, ids: ["color_change"] },
+  { re: /\b(?:brand|premium|sherwin|benjamin|behr|satin|eggshell|gloss|matte|sheen|paint grade|paint finish)\b/i, ids: ["paint_brand"] },
+  { re: /\b(?:vacant|empty|furnished|occupied|nobody|no one)\b|\blives? (?:here|there)\b|\brental\b/i, ids: ["timeline_and_access", "property_ownership"] }
+];
+var ANSWER_FIELDS = {
+  paint_brand: ["paintBrand", "paintGrade", "paintFinish"],
+  closet_count: ["closetCount", "closetKinds", "closetMix"],
+  closets_included: ["closets", "closetShelving", "closetCount", "closetKinds"],
+  closet_shelves: ["closetShelving"],
+  door_count: ["doorCount"],
+  upsell_doors: ["interiorDoors", "doorsIncluded"],
+  window_count: ["windowCount"],
+  cabinet_count: ["cabinetDoorCount"],
+  upsell_cabinets: ["cabinets", "cabinetLocations"],
+  ceiling_height: ["ceilingHeight", "tallCeilingShare", "tallHeightKnown", "roomTraits"],
+  ceiling_type: ["ceilingType"],
+  upsell_ceilings: ["interiorCeilings"],
+  trim_door_finish: ["trimFinish", "doorFinish"],
+  upsell_trim: ["interiorTrim"],
+  color_change: ["interiorColorChange", "colorChangeScope", "colorChangeExcludedRoomCount", "colorCount"],
+  timeline_and_access: ["occupancy"],
+  property_ownership: ["propertyType"]
+};
+var CTX_BOOKKEEPING = /* @__PURE__ */ new Set(["responseLengths", "extAnswered", "additionalDetails", "conflicts", "photoRequests", "photos", "roomAssumptionAddressed"]);
+function changedNotes(before, after) {
+  const out = [];
+  const a = before;
+  const b = after;
+  for (const key of /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (CTX_BOOKKEEPING.has(key)) continue;
+    if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) out.push(key);
+  }
+  return out;
+}
+async function correctEarlierAnswer(state, trimmed, customerId) {
+  if (state.askedIds.length === 0 || !CHANGE_CUE.test(trimmed)) return null;
+  const pending = state.lastBotTopic;
+  const said = trimmed.toLowerCase();
+  const wantsBack = /\b(?:include|add|put (?:it|them) back|bring (?:it|them) back|do (?:the|those)|yes|with)\b/.test(said) && !/\b(?:no|not|don'?t|without|skip|leave (?:it|them)? ?out|remove|take (?:it|them) off)\b/.test(said);
+  const targets = [];
+  for (const entry of CORRECTION_TOPICS) {
+    if (!entry.re.test(trimmed)) continue;
+    if (entry.ids.length === 0) break;
+    for (const id of entry.ids) {
+      const topic2 = findTopic(id);
+      if (!topic2 || id === pending?.id) continue;
+      if (!state.askedIds.includes(id) && !topic2.alreadyAnswered(state.ctx)) continue;
+      if (!targets.some((t2) => t2.id === id)) targets.push({ id, excluded: entry.excluded });
+    }
+    if (targets.length > 0) break;
+  }
+  if (targets.length === 0) {
+    if (/\b(?:change|fix|correct|redo|update|go back)\b/i.test(trimmed) && /\b(?:something|a few things|what i said|my answer|an answer|one of (?:them|those)|that)\b/i.test(trimmed) && !/\d/.test(trimmed)) {
+      const recap = scopeRecap(state.ctx);
+      return {
+        state: { ...state, history: [...state.history, { role: "user", text: trimmed, timestamp: Date.now(), setAside: true }, botMessage(`Of course. Here's what I have so far: ${recap} What would you like to change?`)] },
+        done: null
+      };
+    }
+    return null;
+  }
+  const justNamed = /\b(?:redo|re-?do|revisit|change|fix|update|go back to|let me change)\b/i.test(trimmed) && !/\d/.test(trimmed) && !/\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|premium|standard|budget|same|different|vacant|furnished|painted|stained|bare|include|add|no|not|without|skip)\b/i.test(trimmed);
+  let ctx = state.ctx;
+  const chips = [];
+  let transcript = state.transcript;
+  let askedIds = state.askedIds;
+  for (const target of justNamed ? [] : targets) {
+    const topic2 = findTopic(target.id);
+    const initial = makeInitialState().ctx;
+    const fields = ANSWER_FIELDS[target.id] ?? [];
+    const cleared = { ...ctx };
+    for (const f of fields) cleared[f] = initial[f];
+    if (wantsBack && target.excluded) {
+      cleared.excludedSurfaces = (ctx.excludedSurfaces ?? []).filter((x) => x !== target.excluded);
+      cleared.extAnswered = (ctx.extAnswered ?? []).filter((x) => x !== target.id);
+    }
+    const trial = await processMessage({ ...state, ctx: cleared, lastBotTopic: topic2, transcript, askedIds }, trimmed, customerId);
+    if (trial.done) continue;
+    const merged = { ...trial.state.ctx };
+    const before = ctx;
+    for (const f of fields) if (JSON.stringify(merged[f]) === JSON.stringify(initial[f])) merged[f] = before[f];
+    if (wantsBack && target.excluded && !fields.includes("excludedSurfaces") && JSON.stringify(merged.excludedSurfaces) === JSON.stringify(cleared.excludedSurfaces)) {
+    }
+    const answerChanged = fields.length > 0 ? fields.some((f) => JSON.stringify(merged[f]) !== JSON.stringify(before[f])) : changedNotes(ctx, merged).length > 0;
+    if (!answerChanged) continue;
+    ctx = merged;
+    transcript = trial.state.transcript;
+    askedIds = [.../* @__PURE__ */ new Set([...askedIds, ...trial.state.askedIds])];
+    const userTurn = trial.state.history[state.history.length];
+    for (const c2 of userTurn?.ackChips ?? []) if (!chips.includes(c2)) chips.push(c2);
+  }
+  const userMsg = { role: "user", text: trimmed, timestamp: Date.now(), ...chips.length > 0 ? { ackChips: chips } : {} };
+  if (!justNamed && chips.length + changedNotes(state.ctx, ctx).length > 0 && JSON.stringify(ctx) !== JSON.stringify(state.ctx)) {
+    const open = pending && !pending.alreadyAnswered(ctx) ? pending : pickNextTopic(ctx, askedIds);
+    const what = chips.length > 0 ? chips.slice(0, 3).join(", ") : "that";
+    const lead = `No problem, I've updated ${what}.`;
+    return {
+      state: {
+        ...state,
+        ctx,
+        transcript,
+        askedIds: open && !askedIds.includes(open.id) ? [...askedIds, open.id] : askedIds,
+        lastBotTopic: open ?? state.lastBotTopic,
+        finalEstimate: null,
+        history: [...state.history, userMsg, botMessage(open ? `${lead} ${open.ask(ctx)}` : `${lead} Anything else I should know?`)]
+      },
+      done: null
+    };
+  }
+  const topic = findTopic(targets[0].id);
+  const lifted = wantsBack && targets[0].excluded ? { ...state.ctx, excludedSurfaces: (state.ctx.excludedSurfaces ?? []).filter((x) => x !== targets[0].excluded), extAnswered: (state.ctx.extAnswered ?? []).filter((x) => x !== targets[0].id) } : state.ctx;
+  return {
+    state: {
+      ...state,
+      ctx: lifted,
+      lastBotTopic: topic,
+      finalEstimate: null,
+      askedIds: state.askedIds.includes(topic.id) ? state.askedIds : [...state.askedIds, topic.id],
+      history: [...state.history, userMsg, botMessage(`Sure, let's change that. ${topic.ask(lifted)}`)]
+    },
+    done: null
+  };
 }
 async function processMessage(state, trimmed, customerId) {
   if ((state.ctx.conflicts?.length ?? 0) > 0 && state.lastBotTopic?.id === "resolve_conflict") state = { ...state, ctx: settleConflicts(state.ctx, trimmed) };
@@ -28195,6 +28335,51 @@ async function dismissAt(setup, topicWords, dismissal = "doesnt matter just want
     check('correction: "correction, i meant 2500 square feet" changes the size', meant.state.ctx.squareFeet === 2500, String(meant.state.ctx.squareFeet));
     const add = await handleUserMessage(meant.state, "wait, i forgot to mention, also include the garage door");
     check('addition: "wait, I forgot to mention, also include the garage door" adds it', add.state.ctx.garageDoor !== "none", String(add.state.ctx.garageDoor));
+  }
+  {
+    const answerTo = (b) => {
+      b = b.toLowerCase();
+      if (/which surfaces/.test(b)) return "walls, ceilings, trim and doors";
+      if (/trim.*(include|cover)/.test(b)) return "baseboards and door trim";
+      if (/kitchen cabinets/.test(b)) return "no cabinets";
+      if (/closets/.test(b) && /how many/.test(b)) return "3 standard closets";
+      if (/closets/.test(b)) return "yes";
+      if (/how many doors/.test(b)) return "8";
+      if (/paint in mind|choose/.test(b)) return "standard paint";
+      if (/same color|something new|changing it up/.test(b)) return "same color";
+      if (/zip/.test(b)) return "92109";
+      if (/timeline|when would/.test(b)) return "in a month, vacant";
+      return "no";
+    };
+    let late2 = makeInitialState();
+    let ln = "I need the inside of my house painted, 3 bedrooms, 2 bathrooms, 1600 sq ft, one story";
+    for (let i2 = 0; i2 < 40; i2++) {
+      late2 = (await handleUserMessage(late2, ln)).state;
+      const last = late2.history.filter((m2) => m2.role === "bot").pop().text;
+      if (/anything else/i.test(last)) break;
+      ln = answerTo(last);
+    }
+    const c0 = late2.ctx;
+    check("late changes: the interview reaches its last question", /anything else/i.test(late2.history.filter((m2) => m2.role === "bot").pop().text) && c0.closetCount === 3, String(c0.closetCount));
+    const t2 = async (msg) => (await handleUserMessage(late2, msg)).state;
+    const d2 = (await t2("on second thought, make it 12 doors")).ctx;
+    check('late changes: "on second thought, make it 12 doors" changes the door count', d2.doorCount === 12, String(d2.doorCount));
+    const cl2 = (await t2("wait, there are actually 5 closets")).ctx;
+    check('late changes: "wait, there are actually 5 closets" changes the closets', cl2.closetCount === 5, String(cl2.closetCount));
+    const pa = (await t2("actually i want premium paint")).ctx;
+    check('late changes: "actually I want premium paint" replaces standard', pa.paintGrade === "premium", String(pa.paintGrade));
+    const cab2 = await t2("on second thought, include the cabinets");
+    check('late changes: "on second thought, include the cabinets" puts them in and asks about them', cab2.ctx.cabinets !== "none" && /cabinet/i.test(cab2.history[cab2.history.length - 1].text), cab2.history[cab2.history.length - 1].text);
+    const col = (await t2("wait, make the color different")).ctx;
+    check('late changes: "wait, make the color different" changes the color', col.interiorColorChange === "different", String(col.interiorColorChange));
+    const ce = (await t2("on second thought, no ceilings")).ctx;
+    check('late changes: "on second thought, no ceilings" takes them off', ce.interiorCeilings === "no", String(ce.interiorCeilings));
+    const redo = await t2("wait, lets redo the closets");
+    check('late changes: "lets redo the closets" asks the closet question again', /how many closets/i.test(redo.history[redo.history.length - 1].text) && redo.lastBotTopic?.id === "closet_count", redo.history[redo.history.length - 1].text);
+    const occ = (await t2("actually it is not vacant, we live here")).ctx;
+    check('late changes: "it is not vacant, we live here" changes the occupancy', occ.occupancy === "furnished", String(occ.occupancy));
+    const ask = await t2("hold on, i want to change something");
+    check('late changes: "I want to change something" shows what is on record and asks what', /what i have so far/i.test(ask.history[ask.history.length - 1].text) && /what would you like to change/i.test(ask.history[ask.history.length - 1].text), ask.history[ask.history.length - 1].text);
   }
   const rude3 = await play(["a deck", "600 sq ft", "screw you", "on the ground"]);
   check("review: an insult is answered once and set aside right away", /keep this friendly/i.test(rude3.turns[2]) && rude3.state.history.some((m2) => m2.role === "user" && m2.text === "screw you" && m2.setAside), rude3.turns[2]);

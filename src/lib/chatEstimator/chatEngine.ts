@@ -441,7 +441,7 @@ const BACK_UP_RE = /^(back\s*up|go\s*back|undo(?:\s+that)?|previous\s+question)[
 const HOLD_RE = /^\s*(?:wait|hold on|hold up|hang on|one (?:sec|second|moment|minute)|just a (?:sec|second|moment|minute)|give me a (?:sec|second|moment|minute)|let me think)(?:\s+(?:a\s+)?(?:sec|second|moment|minute))?\s*[.!]*\s*$/i;
 
 /** Words that mean "I'm fixing something I said before" (read alongside the facts in the same message, which then replace the old ones). */
-const CORRECTION_CUE = /\b(actually|correction|correct (?:that|myself)|let me correct|oh wait|wait,|wait,? no|no,? wait|sorry,|i meant|i mean|make that|change (?:it|that|the|my)|should (?:be|say)|instead|not [\w ]{0,20} but|never ?mind|scratch that|forget that|my bad|that'?s (?:wrong|not right|incorrect)|(?:is|it'?s|are) (?:really|actually)|no,?\s+(?:it'?s|its|the [\w ]{1,18}? (?:is|was)))\b/i;
+const CORRECTION_CUE = /\b(actually|on second thought|second thoughts?|correction|switch (?:it|that|them|the) to|rather|correct (?:that|myself)|let me correct|oh wait|wait,|wait,? no|no,? wait|sorry,|i meant|i mean|make that|change (?:it|that|the|my)|should (?:be|say)|instead|not [\w ]{0,20} but|never ?mind|scratch that|forget that|my bad|that'?s (?:wrong|not right|incorrect)|(?:is|it'?s|are) (?:really|actually)|no,?\s+(?:it'?s|its|the [\w ]{1,18}? (?:is|was)))\b/i;
 
 function snapshotOf(state: ChatState): ChatSnapshot {
   return {
@@ -528,6 +528,9 @@ export async function handleUserMessage(state: ChatState, userText: string, cust
   }
 
   const preTurnSnapshot = snapshotOf(state);
+  // A change to something said earlier ("on second thought, make it 12 doors", "wait, there are 5 closets"): found by the word the customer used
+  const changed = await correctEarlierAnswer(state, trimmed, customerId);
+  if (changed) return { ...changed, state: { ...changed.state, undoSnapshot: preTurnSnapshot } };
   const result = await processMessage(state, trimmed, customerId);
   let after = result.state;
   // Two versions of a fact still open and the reply did not ask about it (some branches answer a "not sure" and move on): ask again
@@ -556,6 +559,178 @@ function tagQuestion(s: ChatState, from: number): ChatState {
     return { ...s, history };
   }
   return s;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// Correcting something said earlier
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// At any point the customer can say "on second thought", "wait", "actually", "I meant", "change that" and name something they already covered
+// (the doors, the closets, the cabinets, the paint, the color, the ceilings...). The estimator keeps a running record of everything said, so the
+// word they used finds the question it belongs to. Their message is then read as the answer to THAT question (the same readers that read the
+// original answer), and it replaces the old one. Then the question that was on the table is asked again. If nothing new can be read from the
+// message ("let's redo the closets"), that question is asked again so they can give the new answer.
+
+/** Strong cues only: they say the customer is changing something, not just answering. */
+const CHANGE_CUE = /\b(?:on second thought|second thoughts?|actually|wait|oh wait|hold on|correction|i meant|i mean|change (?:it|that|them|the|my)|switch (?:it|that|them|the)|make (?:it|that|them|the)|instead|rather|let'?s (?:change|redo|switch|go with)|scratch that|never ?mind|my bad|that'?s (?:wrong|not right)|not [\w ]{0,20} but)\b/i;
+
+/** What the customer might be talking about, most specific first: the words they use, the questions those answer, and the surface that can be ruled out. */
+const CORRECTION_TOPICS: { re: RegExp; ids: string[]; excluded?: string }[] = [
+  { re: /\bshel(?:f|ves|ving)\b/i, ids: ['closet_shelves'] },
+  { re: /\bclosets?\b/i, ids: ['closet_count', 'closets_included'], excluded: 'closets' },
+  { re: /\bcabinet(?:s|ry)?\b|\bvanit(?:y|ies)\b/i, ids: ['cabinet_count', 'upsell_cabinets'], excluded: 'cabinets' },
+  { re: /\b(?:garage|front|entry|entrance|exterior|patio|french)\s+doors?\b/i, ids: [] },
+  { re: /\bdoors?\b/i, ids: ['door_count', 'upsell_doors'], excluded: 'doors' },
+  { re: /\bwindows?\b/i, ids: ['window_count'] },
+  { re: /\b(?:popcorn|textured|knockdown|orange peel)\b/i, ids: ['ceiling_type'] },
+  { re: /\bceilings?\b[^.?!]*\b(?:\d+\s*(?:ft|feet|foot)|tall|high|height)\b|\b\d+\s*(?:ft|feet|foot)\s+ceilings?\b|ceiling height/i, ids: ['ceiling_height'] },
+  { re: /\bceilings?\b/i, ids: ['upsell_ceilings'], excluded: 'ceilings' },
+  { re: /\b(?:baseboards?|trim)\b/i, ids: ['trim_door_finish', 'upsell_trim'], excluded: 'trim' },
+  { re: /\b(?:colou?rs?|repaint(?:ing)?|same colou?r|different colou?r)\b/i, ids: ['color_change'] },
+  { re: /\b(?:brand|premium|sherwin|benjamin|behr|satin|eggshell|gloss|matte|sheen|paint grade|paint finish)\b/i, ids: ['paint_brand'] },
+  { re: /\b(?:vacant|empty|furnished|occupied|nobody|no one)\b|\blives? (?:here|there)\b|\brental\b/i, ids: ['timeline_and_access', 'property_ownership'] },
+];
+
+/**
+ * What makes up the answer to each of those questions. The readers only fill what is empty (so a first answer is never overwritten by something
+ * heard in passing); to read a correction they are given the question with its old answer cleared, and the old answer is put back for anything
+ * the new message did not say.
+ */
+const ANSWER_FIELDS: Record<string, string[]> = {
+  paint_brand: ['paintBrand', 'paintGrade', 'paintFinish'],
+  closet_count: ['closetCount', 'closetKinds', 'closetMix'],
+  closets_included: ['closets', 'closetShelving', 'closetCount', 'closetKinds'],
+  closet_shelves: ['closetShelving'],
+  door_count: ['doorCount'],
+  upsell_doors: ['interiorDoors', 'doorsIncluded'],
+  window_count: ['windowCount'],
+  cabinet_count: ['cabinetDoorCount'],
+  upsell_cabinets: ['cabinets', 'cabinetLocations'],
+  ceiling_height: ['ceilingHeight', 'tallCeilingShare', 'tallHeightKnown', 'roomTraits'],
+  ceiling_type: ['ceilingType'],
+  upsell_ceilings: ['interiorCeilings'],
+  trim_door_finish: ['trimFinish', 'doorFinish'],
+  upsell_trim: ['interiorTrim'],
+  color_change: ['interiorColorChange', 'colorChangeScope', 'colorChangeExcludedRoomCount', 'colorCount'],
+  timeline_and_access: ['occupancy'],
+  property_ownership: ['propertyType'],
+};
+
+/** The notes that matter for telling whether a message changed anything (not the running bookkeeping). */
+const CTX_BOOKKEEPING = new Set(['responseLengths', 'extAnswered', 'additionalDetails', 'conflicts', 'photoRequests', 'photos', 'roomAssumptionAddressed']);
+function changedNotes(before: EstimatorContext, after: EstimatorContext): string[] {
+  const out: string[] = [];
+  const a = before as unknown as Record<string, unknown>;
+  const b = after as unknown as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (CTX_BOOKKEEPING.has(key)) continue;
+    if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) out.push(key);
+  }
+  return out;
+}
+
+async function correctEarlierAnswer(state: ChatState, trimmed: string, customerId?: string): Promise<TurnResult | null> {
+  if (state.askedIds.length === 0 || !CHANGE_CUE.test(trimmed)) return null;
+  const pending = state.lastBotTopic;
+  const said = trimmed.toLowerCase();
+  const wantsBack = /\b(?:include|add|put (?:it|them) back|bring (?:it|them) back|do (?:the|those)|yes|with)\b/.test(said) && !/\b(?:no|not|don'?t|without|skip|leave (?:it|them)? ?out|remove|take (?:it|them) off)\b/.test(said);
+
+  // the questions this message is about: ones that came up already (asked, or answered), other than the one the customer is answering right now
+  const targets: { id: string; excluded?: string }[] = [];
+  for (const entry of CORRECTION_TOPICS) {
+    if (!entry.re.test(trimmed)) continue;
+    if (entry.ids.length === 0) break; // the most specific thing named (a garage door) has no question to go back to: the ordinary reading handles it
+    for (const id of entry.ids) {
+      const topic = findTopic(id);
+      if (!topic || id === pending?.id) continue;
+      if (!state.askedIds.includes(id) && !topic.alreadyAnswered(state.ctx)) continue;
+      if (!targets.some((t) => t.id === id)) targets.push({ id, excluded: entry.excluded });
+    }
+    if (targets.length > 0) break; // the most specific thing named is the one meant
+  }
+  if (targets.length === 0) {
+    // "hold on, I want to change something": nothing named yet. Show the running list and ask what.
+    if (/\b(?:change|fix|correct|redo|update|go back)\b/i.test(trimmed) && /\b(?:something|a few things|what i said|my answer|an answer|one of (?:them|those)|that)\b/i.test(trimmed) && !/\d/.test(trimmed)) {
+      const recap = scopeRecap(state.ctx);
+      return {
+        state: { ...state, history: [...state.history, { role: 'user', text: trimmed, timestamp: Date.now(), setAside: true }, botMessage(`Of course. Here's what I have so far: ${recap} What would you like to change?`)] },
+        done: null,
+      };
+    }
+    return null;
+  }
+  // only naming it ("let's redo the closets", "wait, change the cabinets"): there is no new answer in the message, so that question is asked again
+  const justNamed = /\b(?:redo|re-?do|revisit|change|fix|update|go back to|let me change)\b/i.test(trimmed) && !/\d/.test(trimmed) && !/\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|premium|standard|budget|same|different|vacant|furnished|painted|stained|bare|include|add|no|not|without|skip)\b/i.test(trimmed);
+
+  // 1. read the message as the answer to each of those questions, in turn; whatever it changes stays changed
+  let ctx = state.ctx;
+  const chips: string[] = [];
+  let transcript = state.transcript;
+  let askedIds = state.askedIds;
+  for (const target of justNamed ? [] : targets) {
+    const topic = findTopic(target.id)!;
+    // putting back something that had been ruled out: it is no longer ruled out
+    const initial = makeInitialState().ctx as unknown as Record<string, unknown>;
+    const fields = ANSWER_FIELDS[target.id] ?? [];
+    const cleared = { ...ctx } as unknown as Record<string, unknown>;
+    for (const f of fields) cleared[f] = initial[f];
+    if (wantsBack && target.excluded) {
+      cleared.excludedSurfaces = ((ctx.excludedSurfaces ?? []) as string[]).filter((x) => x !== target.excluded);
+      cleared.extAnswered = ((ctx.extAnswered ?? []) as string[]).filter((x) => x !== target.id);
+    }
+    const trial = await processMessage({ ...state, ctx: cleared as unknown as EstimatorContext, lastBotTopic: topic, transcript, askedIds }, trimmed, customerId);
+    if (trial.done) continue;
+    // whatever the message did not say stays as it was
+    const merged = { ...trial.state.ctx } as unknown as Record<string, unknown>;
+    const before = ctx as unknown as Record<string, unknown>;
+    for (const f of fields) if (JSON.stringify(merged[f]) === JSON.stringify(initial[f])) merged[f] = before[f];
+    if (wantsBack && target.excluded && !fields.includes('excludedSurfaces') && JSON.stringify(merged.excludedSurfaces) === JSON.stringify(cleared.excludedSurfaces)) {
+      // the customer said to put it back but it read no details: it is back in the job all the same
+    }
+    // it counts as a change when the answer to this question itself is different now (not for bookkeeping)
+    const answerChanged = fields.length > 0 ? fields.some((f) => JSON.stringify(merged[f]) !== JSON.stringify(before[f])) : changedNotes(ctx, merged as unknown as EstimatorContext).length > 0;
+    if (!answerChanged) continue;
+    ctx = merged as unknown as EstimatorContext;
+    transcript = trial.state.transcript;
+    askedIds = [...new Set([...askedIds, ...trial.state.askedIds])];
+    const userTurn = trial.state.history[state.history.length];
+    for (const c of userTurn?.ackChips ?? []) if (!chips.includes(c)) chips.push(c);
+  }
+
+  const userMsg: ChatMessage = { role: 'user', text: trimmed, timestamp: Date.now(), ...(chips.length > 0 ? { ackChips: chips } : {}) };
+
+  // 2. something changed: say so, then carry on with the question that was open (or the next one)
+  if (!justNamed && chips.length + changedNotes(state.ctx, ctx).length > 0 && JSON.stringify(ctx) !== JSON.stringify(state.ctx)) {
+    const open = pending && !pending.alreadyAnswered(ctx) ? pending : pickNextTopic(ctx, askedIds);
+    const what = chips.length > 0 ? chips.slice(0, 3).join(', ') : 'that';
+    const lead = `No problem, I've updated ${what}.`;
+    return {
+      state: {
+        ...state,
+        ctx,
+        transcript,
+        askedIds: open && !askedIds.includes(open.id) ? [...askedIds, open.id] : askedIds,
+        lastBotTopic: open ?? state.lastBotTopic,
+        finalEstimate: null,
+        history: [...state.history, userMsg, botMessage(open ? `${lead} ${open.ask(ctx)}` : `${lead} Anything else I should know?`)],
+      },
+      done: null,
+    };
+  }
+
+  // 3. nothing new could be read ("let's redo the closets"): that question is asked again, so they can give the new answer
+  const topic = findTopic(targets[0].id)!;
+  const lifted: EstimatorContext = wantsBack && targets[0].excluded ? { ...state.ctx, excludedSurfaces: (state.ctx.excludedSurfaces ?? []).filter((x) => x !== targets[0].excluded), extAnswered: (state.ctx.extAnswered ?? []).filter((x) => x !== targets[0].id) } : state.ctx;
+  return {
+    state: {
+      ...state,
+      ctx: lifted,
+      lastBotTopic: topic,
+      finalEstimate: null,
+      askedIds: state.askedIds.includes(topic.id) ? state.askedIds : [...state.askedIds, topic.id],
+      history: [...state.history, userMsg, botMessage(`Sure, let's change that. ${topic.ask(lifted)}`)],
+    },
+    done: null,
+  };
 }
 
 async function processMessage(state: ChatState, trimmed: string, customerId?: string): Promise<TurnResult> {
