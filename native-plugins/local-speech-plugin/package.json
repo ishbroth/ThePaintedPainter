@@ -1,7 +1,7 @@
 {
   "name": "local-speech-plugin",
   "version": "1.0.0",
-  "description": "A local (not published) Capacitor plugin: the phone's own on-device speech recognition, for the estimator's hands-free voice mode. iOS only — there is no Android or web implementation.",
+  "description": "A local (not published) Capacitor plugin: the phone's own speech recognition, for the estimator's hands-free voice mode. iPhone (Apple's Speech framework) and Android (SpeechRecognizer); there is no web implementation.",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
@@ -9,6 +9,9 @@
   "capacitor": {
     "ios": {
       "src": "ios"
+    },
+    "android": {
+      "src": "android"
     }
   },
   "peerDependencies": {

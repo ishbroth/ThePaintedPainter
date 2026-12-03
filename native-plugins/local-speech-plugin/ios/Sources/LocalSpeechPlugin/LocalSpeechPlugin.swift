@@ -81,15 +81,29 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         self.lastHeard = ""
 
         let session = AVAudioSession.sharedInstance()
+
+        // Apple's voice processing (the noise suppression, automatic gain and echo cancellation that phone calls use) is tried first: it takes the
+        // room's background noise out before the words reach the recognizer. It needs the play-and-record category. If the phone refuses any step
+        // of it, the plain way that has always worked is used instead, so listening never stops working because of it.
+        var voiceProcessing = false
         do {
-            // .duckOthers rather than fully interrupting: belt-and-suspenders alongside the web layer's own rule of
-            // never starting a turn while the reply is still being spoken.
-            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try session.setCategory(.playAndRecord, mode: .default, options: [.duckOthers, .defaultToSpeaker])
             try session.setActive(true, options: .notifyOthersOnDeactivation)
+            voiceProcessing = true
         } catch {
-            call.reject("Could not open the microphone: \(error.localizedDescription)")
-            activeCall = nil
-            return
+            voiceProcessing = false
+        }
+        if !voiceProcessing {
+            do {
+                // .duckOthers rather than fully interrupting: belt-and-suspenders alongside the web layer's own rule of
+                // never starting a turn while the reply is still being spoken.
+                try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+                try session.setActive(true, options: .notifyOthersOnDeactivation)
+            } catch {
+                call.reject("Could not open the microphone: \(error.localizedDescription)")
+                activeCall = nil
+                return
+            }
         }
 
         let request = SFSpeechAudioBufferRecognitionRequest()
@@ -101,17 +115,46 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         self.request = request
 
         let inputNode = audioEngine.inputNode
-        let format = inputNode.outputFormat(forBus: 0)
-        inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            request.append(buffer)
+        if voiceProcessing {
+            do {
+                try inputNode.setVoiceProcessingEnabled(true)
+            } catch {
+                voiceProcessing = false
+            }
+        }
+        if !voiceProcessing {
+            // make sure it is off (an earlier turn may have left it on)
+            try? inputNode.setVoiceProcessingEnabled(false)
         }
 
-        audioEngine.prepare()
-        do {
-            try audioEngine.start()
-        } catch {
-            call.reject("Could not start listening: \(error.localizedDescription)")
+        // opens the microphone tap and starts the engine; false if the phone would not do it
+        let beginListening: () -> Bool = {
+            inputNode.removeTap(onBus: 0)
+            let format = inputNode.outputFormat(forBus: 0)
+            if format.sampleRate <= 0 || format.channelCount == 0 { return false }
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                request.append(buffer)
+            }
+            self.audioEngine.prepare()
+            do {
+                try self.audioEngine.start()
+                return true
+            } catch {
+                return false
+            }
+        }
+
+        var started = beginListening()
+        if !started && voiceProcessing {
+            // voice processing would not start here: switch it off, put the audio session back the plain way, and listen without it
+            audioEngine.stop()
+            try? inputNode.setVoiceProcessingEnabled(false)
+            try? session.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try? session.setActive(true, options: .notifyOthersOnDeactivation)
+            started = beginListening()
+        }
+        if !started {
+            call.reject("Could not start listening")
             activeCall = nil
             return
         }

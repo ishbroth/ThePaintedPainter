@@ -479,6 +479,7 @@ const ChatPanel = () => {
       // The keypad is left as it is: a tap into the typing line opens it, and it stays up while the app talks and listens (the window is
       // sized to sit above it, see the keypad layout effect), so it never vanishes in the middle of the conversation.
       setVoiceListening(true);
+      const turnStartedAt = Date.now();
       const heard = await startVoiceTurn((partial) => {
         if (composerRef.current) composerRef.current.textContent = partial;
       });
@@ -487,7 +488,12 @@ const ChatPanel = () => {
       if (!voiceModeRef.current) break;
 
       const text = heard.trim();
-      if (!text) continue; // nothing understood (or it was stopped) — listen again rather than send nothing
+      if (!text) {
+        // nothing understood (or it was stopped) — listen again rather than send nothing. A turn that ends almost at once with nothing (the phone's
+        // recognizer busy or refusing) waits a moment first, so it can't spin in a tight loop.
+        if (Date.now() - turnStartedAt < 600) await new Promise((r) => setTimeout(r, 1000));
+        continue;
+      }
 
       hapticLight();
       const replied = await submitText(text);

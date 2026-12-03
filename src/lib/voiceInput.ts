@@ -1,4 +1,4 @@
-// Real in-app speech recognition — the native app only, on the phone's own on-device speech engine.
+// Real in-app speech recognition — the native app only (iPhone and Android), on the phone's own speech engine.
 //
 // This is NOT the phone's system keyboard dictation button (the mic every text field already has). That one is outside
 // this app's control: the OS owns it, it never tells the page when the person pauses, and it commonly ducks or mutes the
@@ -14,7 +14,8 @@
 // the partial text stops changing for PAUSE_COMMIT_MS, whatever was heard so far is taken as the finished answer and the
 // native turn is stopped, instead of waiting on a native end-of-speech signal that may never come.
 //
-// Not available on the web (desktop or the mobile website): the plugin only wraps the phone's native recognizer. A
+// Not available on the web (desktop or the mobile website): the plugin only wraps the phone's native recognizer (Apple's Speech framework on
+// an iPhone, Android's SpeechRecognizer on Android). A
 // browser tab keeps using the system keyboard's own mic, same as today.
 
 import { LocalSpeech } from 'local-speech-plugin';
@@ -60,9 +61,9 @@ export function isVoiceListening(): boolean {
 
 /**
  * How long a pause has to last, once some words have come in, before it counts as "done talking" and the turn is committed.
- * (It was 1.4 seconds, which cut people off in the middle of a thought; a moment longer lets them finish.)
+ * (It was 1.4 seconds, which cut people off in the middle of a thought; 1.8 gives them a moment longer to finish.)
  */
-const PAUSE_COMMIT_MS = 2200;
+const PAUSE_COMMIT_MS = 1800;
 
 /**
  * One turn: listens until a pause of PAUSE_COMMIT_MS is heard after some speech (committed here, not left to the native
