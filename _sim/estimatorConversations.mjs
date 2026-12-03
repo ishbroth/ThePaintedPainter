@@ -26048,7 +26048,13 @@ async function processMessage(state, trimmed, customerId) {
     const heat = profanityScan(trimmed);
     if (heat.strong > 0 || heat.insult) {
       const again = state.lastBotTopic ? state.lastBotTopic.ask(state.ctx) : "What do you need painted?";
-      return asBot({}, `Let's keep this friendly. I'm here to get you a price for a painting job. ${again}`);
+      return {
+        state: {
+          ...state,
+          history: [...state.history, { role: "user", text: trimmed, timestamp: Date.now(), setAside: true }, botMessage(`Let's keep this friendly. I'm here to get you a price for a painting job. ${again}`)]
+        },
+        done: null
+      };
     }
   }
   if (state.askedIds.length > 0 && isPushback(trimmed)) {
@@ -27120,6 +27126,53 @@ function finalize(ctx, transcript, loyaltyDiscountPercent = 0) {
   };
 }
 
+// src/lib/speechFilter.ts
+init_define_import_meta_env();
+var FILLER = /* @__PURE__ */ new Set([
+  "uh",
+  "uhh",
+  "um",
+  "umm",
+  "er",
+  "erm",
+  "ah",
+  "oh",
+  "eh",
+  "huh",
+  "hmm",
+  "hm",
+  "mm",
+  "mmm",
+  "mhm",
+  "mm-hmm",
+  "the",
+  "a",
+  "an",
+  "and",
+  "but",
+  "or",
+  "of",
+  "to",
+  "so",
+  "i",
+  "it",
+  "is",
+  "it's",
+  "in",
+  "on",
+  "at",
+  "that",
+  "this"
+]);
+function heardWords(text) {
+  return text.toLowerCase().replace(/[^a-z0-9'\s-]/g, " ").split(/\s+/).filter(Boolean);
+}
+function isRealSpeech(text) {
+  const words = heardWords(text);
+  if (words.length === 0) return false;
+  return words.some((w2) => !FILLER.has(w2));
+}
+
 // src/lib/priceEditing.ts
 init_define_import_meta_env();
 var COLOR = [{ value: "same", label: "Same color" }, { value: "different", label: "New color" }, { value: "dramatic", label: "Dark to light (or the reverse)" }];
@@ -27864,6 +27917,12 @@ async function dismissAt(setup, topicWords, dismissal = "doesnt matter just want
   check("review: a rude message keeps the conversation (nothing is wiped) and says so", rude.state.ctx.deckSqft === 600 && rude.state.history.length > 10 && /keep this friendly/i.test(rude.last) && rude.state.history.some((m2) => m2.setAside), rude.last);
   const rude2 = await play(["run it"], [], rude.state);
   check("review: after the rude message is set aside, the price still comes", !!rude2.state.finalEstimate, rude2.last);
+  check('voice: room noise ("the", "uh", "hmm") is not taken for speech', !isRealSpeech("the") && !isRealSpeech("uh") && !isRealSpeech("Hmm.") && !isRealSpeech("a the") && !isRealSpeech(""), "");
+  check('voice: short real answers still count ("no", "yes", "3", "run it", "two bedrooms")', ["no", "yes", "3", "run it", "two bedrooms", "about 1800"].every(isRealSpeech), "");
+  const rude3 = await play(["a deck", "600 sq ft", "screw you", "on the ground"]);
+  check("review: an insult is answered once and set aside right away", /keep this friendly/i.test(rude3.turns[2]) && rude3.state.history.some((m2) => m2.role === "user" && m2.text === "screw you" && m2.setAside), rude3.turns[2]);
+  const rude4 = await play(["no", "faded but solid", "wood", "bare gray wood", "paint", "painters choice", "91941", "in 3 weeks", "no", "run it"], [], rude3.state);
+  check('review: and "run it" at the end gives the price, not a second "keep this friendly"', !!rude4.state.finalEstimate && !rude4.turns.some((t2) => /keep this friendly/i.test(t2)), rude4.turns.slice(-2).join(" || "));
   const house = await play(["I need the outside of my house painted", "2000 sq ft", "stucco", "two story", "yes, the trim too", "wood", "it also has a deck", "12 by 15"]);
   check("house + a deck mentioned later: the deck is asked about (height next)", /ground|raised/i.test(house.last), house.last);
   const houseWrap = await play(["I need the outside of my house painted", "2000 sq ft", "stucco", "two story", "yes, the trim too", "wood", "ranch", "no", "painters choice", "91941", "in 3 weeks", "good", "same color", "no", "no", "no", "no", "no", "no"]);

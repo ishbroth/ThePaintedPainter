@@ -16,7 +16,7 @@
 //      speaking the link text, so only the surrounding sentence is heard.
 
 import { splitPrompt } from './promptHints';
-import { neuralVoiceAvailable, speakNeural, stopNeural, unlockNeuralAudio, isNeuralBusy, prefetchNeural, seedNeural } from './neuralVoice';
+import { neuralVoiceAvailable, speakNeural, stopNeural, unlockNeuralAudio, isNeuralBusy, prefetchNeural, seedNeural, neuralJustStalled } from './neuralVoice';
 import { GREETING_TEXT } from './greeting';
 
 export function isTTSSupported(): boolean {
@@ -219,6 +219,7 @@ export function speak(text: string): Promise<void> {
         if (myRun !== speakRun) return; // something newer started, or speech was stopped
         if (await speakNeural(spoken)) return;
         if (!neuralVoiceAvailable()) break; // the server says the voice isn't set up: nothing to retry
+        if (neuralJustStalled()) break; // the phone took the audio and made no sound: playing it again won't help, use the fallback voice now
         await new Promise((r) => window.setTimeout(r, 400 * (attempt + 1)));
       }
       if (myRun === speakRun) speakWeb(text); // not set up or not reachable: the phone's own voice

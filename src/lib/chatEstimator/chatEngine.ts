@@ -571,7 +571,15 @@ async function processMessage(state: ChatState, trimmed: string, customerId?: st
     const heat = profanityScan(trimmed);
     if (heat.strong > 0 || heat.insult) {
       const again = state.lastBotTopic ? state.lastBotTopic.ask(state.ctx) : 'What do you need painted?';
-      return asBot({}, `Let's keep this friendly. I'm here to get you a price for a painting job. ${again}`);
+      // The message is set aside right now (shown, but never priced from or sent on to painters). Without that, the review that runs just before
+      // the price comes found it again at the very end and said "let's keep this friendly" a second time, on an unrelated "run it".
+      return {
+        state: {
+          ...state,
+          history: [...state.history, { role: 'user', text: trimmed, timestamp: Date.now(), setAside: true }, botMessage(`Let's keep this friendly. I'm here to get you a price for a painting job. ${again}`)],
+        },
+        done: null,
+      };
     }
   }
 

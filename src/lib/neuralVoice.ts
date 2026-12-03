@@ -80,6 +80,13 @@ export function unlockNeuralAudio(): void {
   }
 }
 
+/** When a clip was last found to be silent (accepted by the phone but never started). */
+let lastStallAt = 0;
+/** True for a moment after a clip stalled: trying the same audio again won't help, so the caller should go straight to the fallback voice. */
+export function neuralJustStalled(): boolean {
+  return Date.now() - lastStallAt < 1500;
+}
+
 export function neuralVoiceAvailable(): boolean {
   return state !== 'unavailable' && typeof Audio !== 'undefined';
 }
@@ -171,22 +178,50 @@ export async function speakNeural(text: string, onStart?: () => void): Promise<b
   if (!url) return false;
   const el = getAudio();
   return new Promise<boolean>((resolve) => {
-    el.onended = () => {
+    let settled = false;
+    let watchdog: number | undefined;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (watchdog !== undefined) window.clearTimeout(watchdog);
       if (token === playToken) playing = false;
-      resolve(true);
+      resolve(ok);
     };
-    el.onerror = () => {
-      if (token === playToken) playing = false;
-      resolve(false);
-    };
+    el.onended = () => finish(true);
+    el.onerror = () => finish(false);
+    // (a phone can leave the shared audio element muted or turned down after the microphone has been in use)
+    el.muted = false;
+    el.volume = 1;
     el.src = url;
     playing = true;
     onStart?.();
     el.play().catch(() => {
-      if (token === playToken) playing = false;
       unlocked = false; // refused (no tap behind it): the next tap unlocks the audio again
-      resolve(false);
+      finish(false);
     });
+    // A phone can accept play() and then never make a sound (the audio session was taken away a moment earlier): no error, and no end.
+    // If the clip has not moved after a few seconds it is started once more; if it still has not moved, the line goes to the fallback voice
+    // (the caller tries again, then uses the phone's own voice) instead of the conversation sitting silent.
+    const check = (nudged: boolean) => {
+      watchdog = window.setTimeout(() => {
+        if (settled || token !== playToken) return;
+        if (el.currentTime > 0.05 || el.ended) return; // it is playing
+        if (!nudged) {
+          try {
+            el.currentTime = 0;
+            void el.play().catch(() => {});
+          } catch {
+            // nothing to nudge
+          }
+          check(true);
+        } else {
+          console.warn('The spoken reply did not start; handing it to the fallback voice.');
+          lastStallAt = Date.now();
+          finish(false);
+        }
+      }, nudged ? 2000 : 2500);
+    };
+    check(false);
   });
 }
 

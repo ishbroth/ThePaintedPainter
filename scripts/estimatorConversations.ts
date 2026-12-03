@@ -11,6 +11,7 @@ import { calculateEstimate } from '../src/lib/estimateEngine.ts';
 import { STANDARD_ROOMS } from '../src/lib/surfaceAreaEngine.ts';
 import { answeredEarlier, fillFromTranscript } from '../src/lib/chatEstimator/transcriptCheck.ts';
 import { parseClosetKinds } from '../src/lib/chatEstimator/items.ts';
+import { isRealSpeech } from '../src/lib/speechFilter.ts';
 import { findTopic } from '../src/lib/chatEstimator/topics.ts';
 import { parseArea, parseCount, parseDimensionPair, parseFenceAnswer, parseLinearFeet } from '../src/lib/chatEstimator/details.ts';
 import { botRepeats, collectFriction, detectFriction } from '../src/lib/chatEstimator/selfCheck.ts';
@@ -685,6 +686,16 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
   check('review: a rude message keeps the conversation (nothing is wiped) and says so', rude.state.ctx.deckSqft === 600 && rude.state.history.length > 10 && /keep this friendly/i.test(rude.last) && rude.state.history.some((m) => m.setAside), rude.last);
   const rude2 = await play(['run it'], [], rude.state);
   check('review: after the rude message is set aside, the price still comes', !!rude2.state.finalEstimate, rude2.last);
+
+  // listening: a stray sound from the room is not an answer, but short real answers are
+  check('voice: room noise ("the", "uh", "hmm") is not taken for speech', !isRealSpeech('the') && !isRealSpeech('uh') && !isRealSpeech('Hmm.') && !isRealSpeech('a the') && !isRealSpeech(''), '');
+  check('voice: short real answers still count ("no", "yes", "3", "run it", "two bedrooms")', ['no', 'yes', '3', 'run it', 'two bedrooms', 'about 1800'].every(isRealSpeech), '');
+
+  // an insult early on is answered once, kindly, and set aside at that moment: the price at the end is not stopped by it a second time
+  const rude3 = await play(['a deck', '600 sq ft', 'screw you', 'on the ground']);
+  check('review: an insult is answered once and set aside right away', /keep this friendly/i.test(rude3.turns[2]) && rude3.state.history.some((m) => m.role === 'user' && m.text === 'screw you' && m.setAside), rude3.turns[2]);
+  const rude4 = await play(['no', 'faded but solid', 'wood', 'bare gray wood', 'paint', 'painters choice', '91941', 'in 3 weeks', 'no', 'run it'], [], rude3.state);
+  check('review: and "run it" at the end gives the price, not a second "keep this friendly"', !!rude4.state.finalEstimate && !rude4.turns.some((t) => /keep this friendly/i.test(t)), rude4.turns.slice(-2).join(' || '));
 
   // a deck that comes up in the middle of a house exterior gets the whole deck interview, not a blanket cost
   const house = await play(['I need the outside of my house painted', '2000 sq ft', 'stucco', 'two story', 'yes, the trim too', 'wood', 'it also has a deck', '12 by 15']);

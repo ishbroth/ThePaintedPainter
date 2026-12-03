@@ -28,6 +28,15 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
     private var task: SFSpeechRecognitionTask?
     private var activeCall: CAPPluginCall?
     private var lastHeard = ""
+    /** True from the moment the microphone is open until the turn is torn down; keeps the clean-up from running twice for one turn. */
+    private var turnActive = false
+
+    /** Words an answer to the estimator is likely to contain. Handing them to the engine biases it toward real answers over room noise. */
+    private static let answerVocabulary: [String] = [
+        "yes", "no", "run it", "not sure", "doesn't matter", "bedroom", "bedrooms", "bathroom", "bathrooms", "living room", "kitchen",
+        "walls", "ceilings", "trim", "baseboards", "doors", "closets", "cabinets", "stucco", "siding", "garage", "deck", "fence",
+        "square feet", "one story", "two story", "this week", "next month", "as soon as possible", "premium paint", "same color", "different color"
+    ]
 
     @objc func available(_ call: CAPPluginCall) {
         let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
@@ -85,6 +94,7 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
+        request.contextualStrings = LocalSpeechPlugin.answerVocabulary
         if recognizer.supportsOnDeviceRecognition {
             request.requiresOnDeviceRecognition = true
         }
@@ -105,6 +115,7 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
             activeCall = nil
             return
         }
+        turnActive = true
 
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             guard let self = self else { return }
@@ -130,6 +141,10 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /** Tears down the engine/session and, if a start() call is still waiting, resolves it. Safe to call when nothing is running. */
     private func endTurn(resolveWith matches: String?) {
+        // Cancelling the recognition task makes the engine call back once more a moment later, which used to run this whole clean-up a second time
+        // (switching the audio session off and on again) just as the app's spoken reply was starting. Once is enough per turn.
+        let wasRunning = turnActive || audioEngine.isRunning || task != nil
+        turnActive = false
         if audioEngine.isRunning {
             audioEngine.stop()
             audioEngine.inputNode.removeTap(onBus: 0)
@@ -141,10 +156,12 @@ public class LocalSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         // Listening switched the phone's audio to record-only, and that stays in force after the microphone is closed: with nothing
         // set back, the app's own spoken replies (played right after a turn) came out silent. Put it back to playback so the voice
         // is heard again, then the next turn switches to recording itself.
-        let session = AVAudioSession.sharedInstance()
-        try? session.setActive(false, options: .notifyOthersOnDeactivation)
-        try? session.setCategory(.playback, mode: .default, options: [])
-        try? session.setActive(true)
+        if wasRunning {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            try? session.setCategory(.playback, mode: .default, options: [])
+            try? session.setActive(true)
+        }
 
         if let call = activeCall {
             activeCall = nil

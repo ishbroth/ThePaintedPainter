@@ -19,6 +19,7 @@
 
 import { LocalSpeech } from 'local-speech-plugin';
 import { isNativeApp } from './platform';
+import { isRealSpeech } from './speechFilter';
 
 export type VoicePermission = 'granted' | 'denied' | 'prompt';
 
@@ -57,8 +58,11 @@ export function isVoiceListening(): boolean {
   return listening;
 }
 
-/** How long a pause has to last, once some words have come in, before it counts as "done talking" and the turn is committed. */
-const PAUSE_COMMIT_MS = 1400;
+/**
+ * How long a pause has to last, once some words have come in, before it counts as "done talking" and the turn is committed.
+ * (It was 1.4 seconds, which cut people off in the middle of a thought; a moment longer lets them finish.)
+ */
+const PAUSE_COMMIT_MS = 2200;
 
 /**
  * One turn: listens until a pause of PAUSE_COMMIT_MS is heard after some speech (committed here, not left to the native
@@ -79,7 +83,8 @@ export async function startVoiceTurn(onPartial: (text: string) => void): Promise
   };
   partialHandle = await LocalSpeech.addListener('partialResults', (data) => {
     const text = data.matches?.[0];
-    if (!text) return;
+    // a stray "the" or "uh" from the room is not someone talking: it is not shown, and it does not start the pause timer
+    if (!text || !isRealSpeech(text)) return;
     onPartial(text);
     // every new word pushes the pause-commit back out; once the words stop coming, this is what actually ends the turn
     clearPauseTimer();
@@ -90,7 +95,8 @@ export async function startVoiceTurn(onPartial: (text: string) => void): Promise
 
   try {
     const { matches } = await LocalSpeech.start({ language: 'en-US' });
-    return matches?.[0] ?? '';
+    const heard = matches?.[0] ?? '';
+    return isRealSpeech(heard) ? heard : ''; // only noise heard: nothing was said, so listen again
   } catch {
     return '';
   } finally {
