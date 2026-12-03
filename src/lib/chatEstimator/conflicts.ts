@@ -20,7 +20,7 @@ const FACTS: { field: Field; label: string; topics: string[] }[] = [
 ];
 
 /** "I never said 4", "not 4 units", "actually...", "I meant...", "correction", "that's wrong", "I changed my mind". */
-const CORRECTING = /\b(?:never said|never mentioned|didn'?t say|did not say|didn'?t mention|not \d|actually|i meant|correction|that'?s wrong|that was wrong|changed my mind|mis(?:spoke|typed)|typo|my mistake)\b/i;
+const CORRECTING = /\b(?:on second thought|second thoughts?|make (?:it|that)|never said|never mentioned|didn'?t say|did not say|didn'?t mention|not \d|actually|i meant|correction|that'?s wrong|that was wrong|changed my mind|mis(?:spoke|typed)|typo|my mistake)\b/i;
 
 const WORD_NUMBERS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 

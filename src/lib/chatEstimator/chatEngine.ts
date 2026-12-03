@@ -55,7 +55,7 @@ import { readRoomTraits } from './roomTraits';
 import { friendlyDate } from './dateParsing';
 import { spokenDigitsToNumbers } from './spokenDigits';
 import { readDeckDetails, isDeckTalk } from './deckDetails';
-import { readItemAnswers } from './itemInterviews';
+import { readItemAnswers, itemAnswerKey } from './itemInterviews';
 import { detectFriction, type FrictionEvent } from './selfCheck';
 import { reportConversation } from './selfReview';
 
@@ -405,11 +405,14 @@ function classifyResponseStyle(avgLen: number): UserResponseStyle {
 // calls for it and quietly drop to the free local engine instead.
 const MAX_LLM_TURNS = 40;
 
+/** True while a correction is being read against an earlier question: those readings use the free local rules only (several are tried in a row). */
+let correctionPass = false;
+
 async function understand(
   trimmed: string,
   state: ChatState,
 ): Promise<{ intent: IntentResult; patch: Partial<EstimatorContext>; acknowledgements: string[] }> {
-  const llm = state.history.length > MAX_LLM_TURNS ? null : await extractWithLLM(
+  const llm = correctionPass || state.history.length > MAX_LLM_TURNS ? null : await extractWithLLM(
     trimmed,
     state.ctx,
     state.history.map((m) => ({ role: m.role, text: m.text })),
@@ -575,19 +578,45 @@ const CHANGE_CUE = /\b(?:on second thought|second thoughts?|actually|wait|oh wai
 
 /** What the customer might be talking about, most specific first: the words they use, the questions those answer, and the surface that can be ruled out. */
 const CORRECTION_TOPICS: { re: RegExp; ids: string[]; excluded?: string }[] = [
-  { re: /\bshel(?:f|ves|ving)\b/i, ids: ['closet_shelves'] },
-  { re: /\bclosets?\b/i, ids: ['closet_count', 'closets_included'], excluded: 'closets' },
-  { re: /\bcabinet(?:s|ry)?\b|\bvanit(?:y|ies)\b/i, ids: ['cabinet_count', 'upsell_cabinets'], excluded: 'cabinets' },
-  { re: /\b(?:garage|front|entry|entrance|exterior|patio|french)\s+doors?\b/i, ids: [] },
-  { re: /\bdoors?\b/i, ids: ['door_count', 'upsell_doors'], excluded: 'doors' },
-  { re: /\bwindows?\b/i, ids: ['window_count'] },
-  { re: /\b(?:popcorn|textured|knockdown|orange peel)\b/i, ids: ['ceiling_type'] },
-  { re: /\bceilings?\b[^.?!]*\b(?:\d+\s*(?:ft|feet|foot)|tall|high|height)\b|\b\d+\s*(?:ft|feet|foot)\s+ceilings?\b|ceiling height/i, ids: ['ceiling_height'] },
+  // inside
+  { re: /\bshel(?:f|ves|ving)\b/i, ids: ['closet_shelves', 'item_closets_shelves'] },
+  { re: /\bclosets?\b/i, ids: ['closet_count', 'closets_included', 'item_closets_contents'], excluded: 'closets' },
+  { re: /\bcabinet(?:s|ry)?\b|\bvanit(?:y|ies)\b/i, ids: ['cabinet_count', 'upsell_cabinets', 'cabinet_style', 'cabinet_finish', 'cabinet_condition', 'cabinet_scope', 'cabinet_method'], excluded: 'cabinets' },
+  { re: /\b(?:front|entry|entrance)\s+doors?\b/i, ids: ['ext_doors', 'item_entry_door_finish', 'item_entry_door_glass', 'item_entry_door_double', 'item_entry_door_sides', 'item_entry_door_condition'] },
+  { re: /\bgarage\s+doors?\b|\bgarage\b(?!\s+floor)/i, ids: ['ext_garage', 'ext_garage_count', 'item_garage_door_material', 'item_garage_door_style', 'item_garage_door_inside', 'item_garage_door_condition'] },
+  { re: /\b(?:patio|french)\s+doors?\b/i, ids: [] },
+  { re: /\bdoors?\b/i, ids: ['door_count', 'upsell_doors', 'item_int_doors_style', 'item_int_doors_sides'], excluded: 'doors' },
+  { re: /\bwindows?\b/i, ids: ['window_count', 'ext_window_count', 'ext_windows', 'item_windows_style', 'item_windows_material', 'item_windows_height'] },
+  { re: /\bpopcorn\b/i, ids: ['popcorn_extent', 'ceiling_type'] },
+  { re: /\b(?:textured|knockdown|orange peel)\b/i, ids: ['ceiling_type'] },
+  { re: /\bceilings?\b[^.?!]*\b(?:\d+\s*(?:ft|feet|foot)|tall|high|height)\b|\b\d+\s*(?:ft|feet|foot)\s+ceilings?\b|ceiling height/i, ids: ['ceiling_height', 'ceiling_height_tall'] },
   { re: /\bceilings?\b/i, ids: ['upsell_ceilings'], excluded: 'ceilings' },
-  { re: /\b(?:baseboards?|trim)\b/i, ids: ['trim_door_finish', 'upsell_trim'], excluded: 'trim' },
-  { re: /\b(?:colou?rs?|repaint(?:ing)?|same colou?r|different colou?r)\b/i, ids: ['color_change'] },
-  { re: /\b(?:brand|premium|sherwin|benjamin|behr|satin|eggshell|gloss|matte|sheen|paint grade|paint finish)\b/i, ids: ['paint_brand'] },
-  { re: /\b(?:vacant|empty|furnished|occupied|nobody|no one)\b|\blives? (?:here|there)\b|\brental\b/i, ids: ['timeline_and_access', 'property_ownership'] },
+  { re: /\b(?:crown|chair rail|wainscot(?:ing)?)\b/i, ids: ['upsell_special_trim'] },
+  { re: /\b(?:baseboards?|trim)\b/i, ids: ['trim_door_finish', 'upsell_trim', 'trim_scope', 'ext_trim', 'ext_trim_material'], excluded: 'trim' },
+  { re: /\bfireplace|mantel|hearth\b/i, ids: ['item_fireplace_material', 'item_fireplace_look', 'item_fireplace_height', 'item_fireplace_soot', 'item_fireplace_firebox'] },
+  { re: /\bbeams?\b/i, ids: ['item_beams_height', 'item_beams_finish', 'item_beams_type'] },
+  { re: /\bbuilt[- ]?ins?\b|\bbookcases?\b/i, ids: ['builtin_count', 'item_built_ins_now', 'item_built_ins_shape', 'item_built_ins_height'] },
+  { re: /\bchairs?\b/i, ids: ['chair_count', 'chair_kind'] },
+  { re: /\b(?:furniture|dresser|table|desk|nightstand)\b/i, ids: ['furniture_kind', 'furniture_finish', 'item_furniture_material', 'item_furniture_detail', 'item_furniture_where'] },
+  // outside
+  { re: /\bfenc(?:e|es|ing)\b/i, ids: ['fence_size', 'fence_height', 'item_fence_material', 'item_fence_now', 'item_fence_goal', 'item_fence_sides', 'item_fence_condition', 'item_fence_gates'] },
+  { re: /\bdeck\b/i, ids: ['deck_size', 'ext_deck_level', 'ext_deck_underside', 'ext_deck_railings', 'ext_deck_condition', 'item_deck_material', 'item_deck_now', 'item_deck_goal'] },
+  { re: /\bgutters?\b|\bdownspouts?\b/i, ids: ['ext_gutters', 'item_gutters_material', 'item_gutters_condition'] },
+  { re: /\bshutters?\b/i, ids: ['shutter_count', 'item_ext_shutters_style', 'item_ext_shutters_material', 'item_ext_shutters_now', 'item_ext_shutters_goal', 'item_ext_shutters_height', 'item_ext_shutters_removal'] },
+  { re: /\brailings?\b|\bbanisters?\b|\bspindles?\b|\bhandrails?\b/i, ids: ['railing_length', 'item_stair_rail_material', 'item_stair_rail_now', 'item_stair_rail_goal', 'item_stair_rail_style', 'item_stair_rail_condition', 'item_ext_rail_material', 'item_ext_rail_now', 'item_ext_rail_goal', 'item_ext_rail_height', 'item_ext_rail_condition'] },
+  { re: /\boverhangs?\b|\bpatio covers?\b|\bpergolas?\b|\bcarports?\b/i, ids: ['overhang_size', 'item_patio_cover_structure', 'item_patio_cover_material', 'item_patio_cover_now', 'item_patio_cover_goal', 'item_patio_cover_height', 'item_patio_cover_posts', 'item_patio_cover_condition'] },
+  { re: /\bbalcon(?:y|ies)\b/i, ids: ['balcony_count'] },
+  { re: /\b(?:siding|stucco|hardie|brick house|wood siding|vinyl siding)\b/i, ids: ['siding'] },
+  { re: /\b(?:fascia|eaves?|soffits?)\b/i, ids: ['ext_trim', 'ext_trim_material'] },
+  { re: /\b(?:units?|apartments?|buildings?)\b/i, ids: ['unit_count', 'building_count'] },
+  { re: /\b(?:garage floor|epoxy)\b/i, ids: ['item_epoxy_now', 'item_epoxy_condition', 'item_epoxy_finish', 'item_epoxy_moisture'] },
+  // everywhere
+  { re: /\b(?:colou?rs?|repaint(?:ing)?|same colou?r|different colou?r)\b/i, ids: ['color_change', 'ext_color'] },
+  { re: /\b(?:brand|premium|sherwin|benjamin|behr|satin|eggshell|gloss|matte|sheen|paint grade|paint finish)\b/i, ids: ['paint_brand', 'paint_grade', 'paint_finish'] },
+  { re: /\b(?:vacant|empty|furnished|occupied|nobody|no one)\b|\blives? (?:here|there)\b/i, ids: ['timeline_and_access'] },
+  { re: /\b(?:rental|landlord|tenant|owner[- ]occupied|investment property)\b/i, ids: ['property_ownership'] },
+  { re: /\b(?:after[- ]hours|weekends?|nights?)\b/i, ids: ['commercial_access'] },
+  { re: /\b(?:repairs?|holes?|cracks?|peeling|water damage|wallpaper|mold|condition)\b/i, ids: ['condition', 'ext_condition', 'ext_repairs'] },
 ];
 
 /**
@@ -597,22 +626,59 @@ const CORRECTION_TOPICS: { re: RegExp; ids: string[]; excluded?: string }[] = [
  */
 const ANSWER_FIELDS: Record<string, string[]> = {
   paint_brand: ['paintBrand', 'paintGrade', 'paintFinish'],
+  paint_grade: ['paintGrade'],
+  paint_finish: ['paintFinish'],
   closet_count: ['closetCount', 'closetKinds', 'closetMix'],
   closets_included: ['closets', 'closetShelving', 'closetCount', 'closetKinds'],
   closet_shelves: ['closetShelving'],
   door_count: ['doorCount'],
   upsell_doors: ['interiorDoors', 'doorsIncluded'],
   window_count: ['windowCount'],
+  ext_window_count: ['exteriorWindowCount'],
+  ext_windows: ['exteriorWindows'],
   cabinet_count: ['cabinetDoorCount'],
   upsell_cabinets: ['cabinets', 'cabinetLocations'],
+  cabinet_style: ['cabinetStyle'],
+  cabinet_finish: ['cabinetFinish'],
+  cabinet_condition: ['cabinetCondition'],
+  cabinet_scope: ['cabinetScope'],
+  cabinet_method: ['cabinetMethod'],
   ceiling_height: ['ceilingHeight', 'tallCeilingShare', 'tallHeightKnown', 'roomTraits'],
+  ceiling_height_tall: ['tallHeightKnown', 'ceilingHeight'],
   ceiling_type: ['ceilingType'],
+  popcorn_extent: ['popcornCeilingRooms'],
   upsell_ceilings: ['interiorCeilings'],
+  upsell_special_trim: ['crownMolding', 'chairRail', 'wainscoting'],
   trim_door_finish: ['trimFinish', 'doorFinish'],
   upsell_trim: ['interiorTrim'],
+  ext_trim: ['exteriorTrim', 'soffitsEaves'],
+  ext_trim_material: ['trimMaterial'],
+  ext_doors: ['entryDoor'],
+  ext_garage: ['garageDoor'],
+  ext_garage_count: ['garageDoor'],
+  ext_gutters: ['gutters'],
   color_change: ['interiorColorChange', 'colorChangeScope', 'colorChangeExcludedRoomCount', 'colorCount'],
+  ext_color: ['exteriorColorChange'],
   timeline_and_access: ['occupancy'],
   property_ownership: ['propertyType'],
+  commercial_access: ['afterHoursRequired'],
+  chair_count: ['chairCount', 'furnitureCountKnown'],
+  chair_kind: ['chairKind'],
+  furniture_kind: ['furnitureItems'],
+  builtin_count: ['builtInCount'],
+  fence_size: ['fenceLinearFeet', 'fenceHeightFt'],
+  fence_height: ['fenceHeightFt'],
+  deck_size: ['deckSqft', 'deckSize'],
+  ext_deck_level: ['deckLevel'],
+  ext_deck_underside: ['deckUnderside'],
+  ext_deck_railings: ['railings'],
+  shutter_count: ['exteriorShutterCount', 'interiorShutterCount'],
+  railing_length: ['stairRailFeet'],
+  overhang_size: ['overhangSqft'],
+  balcony_count: ['balconyCount'],
+  siding: ['sidingType'],
+  unit_count: ['unitCount'],
+  building_count: ['buildingCount'],
 };
 
 /** The notes that matter for telling whether a message changed anything (not the running bookkeeping). */
@@ -645,7 +711,7 @@ async function correctEarlierAnswer(state: ChatState, trimmed: string, customerI
       if (!state.askedIds.includes(id) && !topic.alreadyAnswered(state.ctx)) continue;
       if (!targets.some((t) => t.id === id)) targets.push({ id, excluded: entry.excluded });
     }
-    if (targets.length > 0) break; // the most specific thing named is the one meant
+    break; // the most specific thing named is the one meant (even when it has no question to go back to: the ordinary reading handles it)
   }
   if (targets.length === 0) {
     // "hold on, I want to change something": nothing named yet. Show the running list and ask what.
@@ -673,11 +739,22 @@ async function correctEarlierAnswer(state: ChatState, trimmed: string, customerI
     const fields = ANSWER_FIELDS[target.id] ?? [];
     const cleared = { ...ctx } as unknown as Record<string, unknown>;
     for (const f of fields) cleared[f] = initial[f];
+    // an item question (the fence's material, the railing's finish...) keeps its answer under its own key; and the exterior yes/no questions are
+    // remembered as answered: both are cleared for this one question
+    const itemKey = itemAnswerKey(target.id);
+    if (itemKey) { const { [itemKey]: _old, ...rest } = (ctx.itemAnswers ?? {}) as Record<string, string>; cleared.itemAnswers = rest; }
+    cleared.extAnswered = ((ctx.extAnswered ?? []) as string[]).filter((x) => x !== target.id);
     if (wantsBack && target.excluded) {
       cleared.excludedSurfaces = ((ctx.excludedSurfaces ?? []) as string[]).filter((x) => x !== target.excluded);
       cleared.extAnswered = ((ctx.extAnswered ?? []) as string[]).filter((x) => x !== target.id);
     }
-    const trial = await processMessage({ ...state, ctx: cleared as unknown as EstimatorContext, lastBotTopic: topic, transcript, askedIds }, trimmed, customerId);
+    correctionPass = true;
+    let trial: TurnResult;
+    try {
+      trial = await processMessage({ ...state, ctx: cleared as unknown as EstimatorContext, lastBotTopic: topic, transcript, askedIds }, trimmed, customerId);
+    } finally {
+      correctionPass = false;
+    }
     if (trial.done) continue;
     // whatever the message did not say stays as it was
     const merged = { ...trial.state.ctx } as unknown as Record<string, unknown>;
@@ -687,7 +764,9 @@ async function correctEarlierAnswer(state: ChatState, trimmed: string, customerI
       // the customer said to put it back but it read no details: it is back in the job all the same
     }
     // it counts as a change when the answer to this question itself is different now (not for bookkeeping)
-    const answerChanged = fields.length > 0 ? fields.some((f) => JSON.stringify(merged[f]) !== JSON.stringify(before[f])) : changedNotes(ctx, merged as unknown as EstimatorContext).length > 0;
+    if (itemKey && (merged.itemAnswers as Record<string, string> | undefined)?.[itemKey] == null) merged.itemAnswers = before.itemAnswers; // nothing new was read for it: the old answer stays
+    const itemChanged = !!itemKey && JSON.stringify(((merged.itemAnswers ?? {}) as Record<string, string>)[itemKey]) !== JSON.stringify(((before.itemAnswers ?? {}) as Record<string, string>)[itemKey]);
+    const answerChanged = itemChanged || (fields.length > 0 ? fields.some((f) => JSON.stringify(merged[f]) !== JSON.stringify(before[f])) : !itemKey && changedNotes(ctx, merged as unknown as EstimatorContext).length > 0);
     if (!answerChanged) continue;
     ctx = merged as unknown as EstimatorContext;
     transcript = trial.state.transcript;

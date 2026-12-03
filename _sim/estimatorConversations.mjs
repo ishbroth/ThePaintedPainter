@@ -18231,7 +18231,12 @@ function extractAll(text, prev, lastBotTopicId = null) {
     patch.cabinetScope = "inside_too";
     acks.push("cabinet interiors");
   }
-  if (interiorDetails.interiorShutters && prev.interiorShutters === "no") {
+  if (interiorDetails.interiorShutters && (patch.projectType ?? prev.projectType) === "exterior") {
+    if (prev.exteriorShutters === "no") {
+      patch.exteriorShutters = "yes";
+      acks.push("shutters");
+    }
+  } else if (interiorDetails.interiorShutters && prev.interiorShutters === "no") {
     patch.interiorShutters = "yes";
     acks.push("interior shutters");
   }
@@ -20553,6 +20558,10 @@ function locate(topicId) {
   for (const spec of SPECS) for (const q of spec.questions) if (itemTopicId(spec, q) === topicId) return { spec, q };
   return null;
 }
+var itemAnswerKey = (topicId) => {
+  const found = locate(topicId);
+  return found ? `${found.spec.key}.${found.q.key}` : null;
+};
 var itemTopicHint = (topicId) => locate(topicId)?.q.hint ?? null;
 function readItemAnswers(text, ctx, askedId) {
   const low = text.toLowerCase();
@@ -21930,7 +21939,7 @@ var FACTS = [
   { field: "stories", label: "stories", topics: ["stories", "interior_stories"] },
   { field: "buildingCount", label: "buildings", topics: ["building_count"] }
 ];
-var CORRECTING = /\b(?:never said|never mentioned|didn'?t say|did not say|didn'?t mention|not \d|actually|i meant|correction|that'?s wrong|that was wrong|changed my mind|mis(?:spoke|typed)|typo|my mistake)\b/i;
+var CORRECTING = /\b(?:on second thought|second thoughts?|make (?:it|that)|never said|never mentioned|didn'?t say|did not say|didn'?t mention|not \d|actually|i meant|correction|that'?s wrong|that was wrong|changed my mind|mis(?:spoke|typed)|typo|my mistake)\b/i;
 var WORD_NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 function numbersIn(text) {
   const out = [];
@@ -25964,8 +25973,9 @@ function classifyResponseStyle(avgLen) {
   return "normal";
 }
 var MAX_LLM_TURNS = 40;
+var correctionPass = false;
 async function understand(trimmed, state) {
-  const llm = state.history.length > MAX_LLM_TURNS ? null : await extractWithLLM(
+  const llm = correctionPass || state.history.length > MAX_LLM_TURNS ? null : await extractWithLLM(
     trimmed,
     state.ctx,
     state.history.map((m2) => ({ role: m2.role, text: m2.text })),
@@ -26099,38 +26109,101 @@ function tagQuestion(s, from) {
 }
 var CHANGE_CUE = /\b(?:on second thought|second thoughts?|actually|wait|oh wait|hold on|correction|i meant|i mean|change (?:it|that|them|the|my)|switch (?:it|that|them|the)|make (?:it|that|them|the)|instead|rather|let'?s (?:change|redo|switch|go with)|scratch that|never ?mind|my bad|that'?s (?:wrong|not right)|not [\w ]{0,20} but)\b/i;
 var CORRECTION_TOPICS = [
-  { re: /\bshel(?:f|ves|ving)\b/i, ids: ["closet_shelves"] },
-  { re: /\bclosets?\b/i, ids: ["closet_count", "closets_included"], excluded: "closets" },
-  { re: /\bcabinet(?:s|ry)?\b|\bvanit(?:y|ies)\b/i, ids: ["cabinet_count", "upsell_cabinets"], excluded: "cabinets" },
-  { re: /\b(?:garage|front|entry|entrance|exterior|patio|french)\s+doors?\b/i, ids: [] },
-  { re: /\bdoors?\b/i, ids: ["door_count", "upsell_doors"], excluded: "doors" },
-  { re: /\bwindows?\b/i, ids: ["window_count"] },
-  { re: /\b(?:popcorn|textured|knockdown|orange peel)\b/i, ids: ["ceiling_type"] },
-  { re: /\bceilings?\b[^.?!]*\b(?:\d+\s*(?:ft|feet|foot)|tall|high|height)\b|\b\d+\s*(?:ft|feet|foot)\s+ceilings?\b|ceiling height/i, ids: ["ceiling_height"] },
+  // inside
+  { re: /\bshel(?:f|ves|ving)\b/i, ids: ["closet_shelves", "item_closets_shelves"] },
+  { re: /\bclosets?\b/i, ids: ["closet_count", "closets_included", "item_closets_contents"], excluded: "closets" },
+  { re: /\bcabinet(?:s|ry)?\b|\bvanit(?:y|ies)\b/i, ids: ["cabinet_count", "upsell_cabinets", "cabinet_style", "cabinet_finish", "cabinet_condition", "cabinet_scope", "cabinet_method"], excluded: "cabinets" },
+  { re: /\b(?:front|entry|entrance)\s+doors?\b/i, ids: ["ext_doors", "item_entry_door_finish", "item_entry_door_glass", "item_entry_door_double", "item_entry_door_sides", "item_entry_door_condition"] },
+  { re: /\bgarage\s+doors?\b|\bgarage\b(?!\s+floor)/i, ids: ["ext_garage", "ext_garage_count", "item_garage_door_material", "item_garage_door_style", "item_garage_door_inside", "item_garage_door_condition"] },
+  { re: /\b(?:patio|french)\s+doors?\b/i, ids: [] },
+  { re: /\bdoors?\b/i, ids: ["door_count", "upsell_doors", "item_int_doors_style", "item_int_doors_sides"], excluded: "doors" },
+  { re: /\bwindows?\b/i, ids: ["window_count", "ext_window_count", "ext_windows", "item_windows_style", "item_windows_material", "item_windows_height"] },
+  { re: /\bpopcorn\b/i, ids: ["popcorn_extent", "ceiling_type"] },
+  { re: /\b(?:textured|knockdown|orange peel)\b/i, ids: ["ceiling_type"] },
+  { re: /\bceilings?\b[^.?!]*\b(?:\d+\s*(?:ft|feet|foot)|tall|high|height)\b|\b\d+\s*(?:ft|feet|foot)\s+ceilings?\b|ceiling height/i, ids: ["ceiling_height", "ceiling_height_tall"] },
   { re: /\bceilings?\b/i, ids: ["upsell_ceilings"], excluded: "ceilings" },
-  { re: /\b(?:baseboards?|trim)\b/i, ids: ["trim_door_finish", "upsell_trim"], excluded: "trim" },
-  { re: /\b(?:colou?rs?|repaint(?:ing)?|same colou?r|different colou?r)\b/i, ids: ["color_change"] },
-  { re: /\b(?:brand|premium|sherwin|benjamin|behr|satin|eggshell|gloss|matte|sheen|paint grade|paint finish)\b/i, ids: ["paint_brand"] },
-  { re: /\b(?:vacant|empty|furnished|occupied|nobody|no one)\b|\blives? (?:here|there)\b|\brental\b/i, ids: ["timeline_and_access", "property_ownership"] }
+  { re: /\b(?:crown|chair rail|wainscot(?:ing)?)\b/i, ids: ["upsell_special_trim"] },
+  { re: /\b(?:baseboards?|trim)\b/i, ids: ["trim_door_finish", "upsell_trim", "trim_scope", "ext_trim", "ext_trim_material"], excluded: "trim" },
+  { re: /\bfireplace|mantel|hearth\b/i, ids: ["item_fireplace_material", "item_fireplace_look", "item_fireplace_height", "item_fireplace_soot", "item_fireplace_firebox"] },
+  { re: /\bbeams?\b/i, ids: ["item_beams_height", "item_beams_finish", "item_beams_type"] },
+  { re: /\bbuilt[- ]?ins?\b|\bbookcases?\b/i, ids: ["builtin_count", "item_built_ins_now", "item_built_ins_shape", "item_built_ins_height"] },
+  { re: /\bchairs?\b/i, ids: ["chair_count", "chair_kind"] },
+  { re: /\b(?:furniture|dresser|table|desk|nightstand)\b/i, ids: ["furniture_kind", "furniture_finish", "item_furniture_material", "item_furniture_detail", "item_furniture_where"] },
+  // outside
+  { re: /\bfenc(?:e|es|ing)\b/i, ids: ["fence_size", "fence_height", "item_fence_material", "item_fence_now", "item_fence_goal", "item_fence_sides", "item_fence_condition", "item_fence_gates"] },
+  { re: /\bdeck\b/i, ids: ["deck_size", "ext_deck_level", "ext_deck_underside", "ext_deck_railings", "ext_deck_condition", "item_deck_material", "item_deck_now", "item_deck_goal"] },
+  { re: /\bgutters?\b|\bdownspouts?\b/i, ids: ["ext_gutters", "item_gutters_material", "item_gutters_condition"] },
+  { re: /\bshutters?\b/i, ids: ["shutter_count", "item_ext_shutters_style", "item_ext_shutters_material", "item_ext_shutters_now", "item_ext_shutters_goal", "item_ext_shutters_height", "item_ext_shutters_removal"] },
+  { re: /\brailings?\b|\bbanisters?\b|\bspindles?\b|\bhandrails?\b/i, ids: ["railing_length", "item_stair_rail_material", "item_stair_rail_now", "item_stair_rail_goal", "item_stair_rail_style", "item_stair_rail_condition", "item_ext_rail_material", "item_ext_rail_now", "item_ext_rail_goal", "item_ext_rail_height", "item_ext_rail_condition"] },
+  { re: /\boverhangs?\b|\bpatio covers?\b|\bpergolas?\b|\bcarports?\b/i, ids: ["overhang_size", "item_patio_cover_structure", "item_patio_cover_material", "item_patio_cover_now", "item_patio_cover_goal", "item_patio_cover_height", "item_patio_cover_posts", "item_patio_cover_condition"] },
+  { re: /\bbalcon(?:y|ies)\b/i, ids: ["balcony_count"] },
+  { re: /\b(?:siding|stucco|hardie|brick house|wood siding|vinyl siding)\b/i, ids: ["siding"] },
+  { re: /\b(?:fascia|eaves?|soffits?)\b/i, ids: ["ext_trim", "ext_trim_material"] },
+  { re: /\b(?:units?|apartments?|buildings?)\b/i, ids: ["unit_count", "building_count"] },
+  { re: /\b(?:garage floor|epoxy)\b/i, ids: ["item_epoxy_now", "item_epoxy_condition", "item_epoxy_finish", "item_epoxy_moisture"] },
+  // everywhere
+  { re: /\b(?:colou?rs?|repaint(?:ing)?|same colou?r|different colou?r)\b/i, ids: ["color_change", "ext_color"] },
+  { re: /\b(?:brand|premium|sherwin|benjamin|behr|satin|eggshell|gloss|matte|sheen|paint grade|paint finish)\b/i, ids: ["paint_brand", "paint_grade", "paint_finish"] },
+  { re: /\b(?:vacant|empty|furnished|occupied|nobody|no one)\b|\blives? (?:here|there)\b/i, ids: ["timeline_and_access"] },
+  { re: /\b(?:rental|landlord|tenant|owner[- ]occupied|investment property)\b/i, ids: ["property_ownership"] },
+  { re: /\b(?:after[- ]hours|weekends?|nights?)\b/i, ids: ["commercial_access"] },
+  { re: /\b(?:repairs?|holes?|cracks?|peeling|water damage|wallpaper|mold|condition)\b/i, ids: ["condition", "ext_condition", "ext_repairs"] }
 ];
 var ANSWER_FIELDS = {
   paint_brand: ["paintBrand", "paintGrade", "paintFinish"],
+  paint_grade: ["paintGrade"],
+  paint_finish: ["paintFinish"],
   closet_count: ["closetCount", "closetKinds", "closetMix"],
   closets_included: ["closets", "closetShelving", "closetCount", "closetKinds"],
   closet_shelves: ["closetShelving"],
   door_count: ["doorCount"],
   upsell_doors: ["interiorDoors", "doorsIncluded"],
   window_count: ["windowCount"],
+  ext_window_count: ["exteriorWindowCount"],
+  ext_windows: ["exteriorWindows"],
   cabinet_count: ["cabinetDoorCount"],
   upsell_cabinets: ["cabinets", "cabinetLocations"],
+  cabinet_style: ["cabinetStyle"],
+  cabinet_finish: ["cabinetFinish"],
+  cabinet_condition: ["cabinetCondition"],
+  cabinet_scope: ["cabinetScope"],
+  cabinet_method: ["cabinetMethod"],
   ceiling_height: ["ceilingHeight", "tallCeilingShare", "tallHeightKnown", "roomTraits"],
+  ceiling_height_tall: ["tallHeightKnown", "ceilingHeight"],
   ceiling_type: ["ceilingType"],
+  popcorn_extent: ["popcornCeilingRooms"],
   upsell_ceilings: ["interiorCeilings"],
+  upsell_special_trim: ["crownMolding", "chairRail", "wainscoting"],
   trim_door_finish: ["trimFinish", "doorFinish"],
   upsell_trim: ["interiorTrim"],
+  ext_trim: ["exteriorTrim", "soffitsEaves"],
+  ext_trim_material: ["trimMaterial"],
+  ext_doors: ["entryDoor"],
+  ext_garage: ["garageDoor"],
+  ext_garage_count: ["garageDoor"],
+  ext_gutters: ["gutters"],
   color_change: ["interiorColorChange", "colorChangeScope", "colorChangeExcludedRoomCount", "colorCount"],
+  ext_color: ["exteriorColorChange"],
   timeline_and_access: ["occupancy"],
-  property_ownership: ["propertyType"]
+  property_ownership: ["propertyType"],
+  commercial_access: ["afterHoursRequired"],
+  chair_count: ["chairCount", "furnitureCountKnown"],
+  chair_kind: ["chairKind"],
+  furniture_kind: ["furnitureItems"],
+  builtin_count: ["builtInCount"],
+  fence_size: ["fenceLinearFeet", "fenceHeightFt"],
+  fence_height: ["fenceHeightFt"],
+  deck_size: ["deckSqft", "deckSize"],
+  ext_deck_level: ["deckLevel"],
+  ext_deck_underside: ["deckUnderside"],
+  ext_deck_railings: ["railings"],
+  shutter_count: ["exteriorShutterCount", "interiorShutterCount"],
+  railing_length: ["stairRailFeet"],
+  overhang_size: ["overhangSqft"],
+  balcony_count: ["balconyCount"],
+  siding: ["sidingType"],
+  unit_count: ["unitCount"],
+  building_count: ["buildingCount"]
 };
 var CTX_BOOKKEEPING = /* @__PURE__ */ new Set(["responseLengths", "extAnswered", "additionalDetails", "conflicts", "photoRequests", "photos", "roomAssumptionAddressed"]);
 function changedNotes(before, after) {
@@ -26158,7 +26231,7 @@ async function correctEarlierAnswer(state, trimmed, customerId) {
       if (!state.askedIds.includes(id) && !topic2.alreadyAnswered(state.ctx)) continue;
       if (!targets.some((t2) => t2.id === id)) targets.push({ id, excluded: entry.excluded });
     }
-    if (targets.length > 0) break;
+    break;
   }
   if (targets.length === 0) {
     if (/\b(?:change|fix|correct|redo|update|go back)\b/i.test(trimmed) && /\b(?:something|a few things|what i said|my answer|an answer|one of (?:them|those)|that)\b/i.test(trimmed) && !/\d/.test(trimmed)) {
@@ -26181,18 +26254,32 @@ async function correctEarlierAnswer(state, trimmed, customerId) {
     const fields = ANSWER_FIELDS[target.id] ?? [];
     const cleared = { ...ctx };
     for (const f of fields) cleared[f] = initial[f];
+    const itemKey = itemAnswerKey(target.id);
+    if (itemKey) {
+      const { [itemKey]: _old, ...rest } = ctx.itemAnswers ?? {};
+      cleared.itemAnswers = rest;
+    }
+    cleared.extAnswered = (ctx.extAnswered ?? []).filter((x) => x !== target.id);
     if (wantsBack && target.excluded) {
       cleared.excludedSurfaces = (ctx.excludedSurfaces ?? []).filter((x) => x !== target.excluded);
       cleared.extAnswered = (ctx.extAnswered ?? []).filter((x) => x !== target.id);
     }
-    const trial = await processMessage({ ...state, ctx: cleared, lastBotTopic: topic2, transcript, askedIds }, trimmed, customerId);
+    correctionPass = true;
+    let trial;
+    try {
+      trial = await processMessage({ ...state, ctx: cleared, lastBotTopic: topic2, transcript, askedIds }, trimmed, customerId);
+    } finally {
+      correctionPass = false;
+    }
     if (trial.done) continue;
     const merged = { ...trial.state.ctx };
     const before = ctx;
     for (const f of fields) if (JSON.stringify(merged[f]) === JSON.stringify(initial[f])) merged[f] = before[f];
     if (wantsBack && target.excluded && !fields.includes("excludedSurfaces") && JSON.stringify(merged.excludedSurfaces) === JSON.stringify(cleared.excludedSurfaces)) {
     }
-    const answerChanged = fields.length > 0 ? fields.some((f) => JSON.stringify(merged[f]) !== JSON.stringify(before[f])) : changedNotes(ctx, merged).length > 0;
+    if (itemKey && merged.itemAnswers?.[itemKey] == null) merged.itemAnswers = before.itemAnswers;
+    const itemChanged = !!itemKey && JSON.stringify((merged.itemAnswers ?? {})[itemKey]) !== JSON.stringify((before.itemAnswers ?? {})[itemKey]);
+    const answerChanged = itemChanged || (fields.length > 0 ? fields.some((f) => JSON.stringify(merged[f]) !== JSON.stringify(before[f])) : !itemKey && changedNotes(ctx, merged).length > 0);
     if (!answerChanged) continue;
     ctx = merged;
     transcript = trial.state.transcript;
@@ -28380,6 +28467,80 @@ async function dismissAt(setup, topicWords, dismissal = "doesnt matter just want
     check('late changes: "it is not vacant, we live here" changes the occupancy', occ.occupancy === "furnished", String(occ.occupancy));
     const ask = await t2("hold on, i want to change something");
     check('late changes: "I want to change something" shows what is on record and asks what', /what i have so far/i.test(ask.history[ask.history.length - 1].text) && /what would you like to change/i.test(ask.history[ask.history.length - 1].text), ask.history[ask.history.length - 1].text);
+  }
+  {
+    const extPersona = (b) => {
+      b = b.toLowerCase();
+      if (/zip/.test(b)) return "92109";
+      if (/timeline|when would/.test(b)) return "in a month, vacant";
+      if (/linear feet|how long.*fence|fence.*long/.test(b)) return "40 feet, 6 feet tall";
+      if (/how tall|how high/.test(b)) return "6 feet";
+      if (/how big.*deck|deck.*square|size.*deck/.test(b)) return "12 by 15";
+      if (/made of|material/.test(b)) return "wood";
+      if (/bare|stained|painted.*now|on the .* now/.test(b)) return "stained";
+      if (/paint or stain|painted or stained|goal/.test(b)) return "paint";
+      if (/garage/.test(b) && /how many|one or two/.test(b)) return "one";
+      if (/garage/.test(b)) return "yes";
+      if (/gutters/.test(b)) return "no";
+      if (/shutter/.test(b) && /how many/.test(b)) return "6";
+      if (/shutters/.test(b)) return "yes";
+      if (/both sides|sides/.test(b)) return "just my side";
+      if (/gates?/.test(b)) return "one gate";
+      if (/condition|shape/.test(b)) return "good";
+      if (/ground|raised|level/.test(b)) return "on the ground";
+      if (/same color|different color|something new/.test(b)) return "same color";
+      if (/paint in mind|choose/.test(b)) return "painter choice";
+      return "no";
+    };
+    let ex = makeInitialState();
+    let el = "I need the outside of my house painted, stucco, 2000 sq ft, two stories, also the fence, the deck, the garage door and shutters";
+    for (let i2 = 0; i2 < 50; i2++) {
+      ex = (await handleUserMessage(ex, el)).state;
+      const last = ex.history.filter((m2) => m2.role === "bot").pop().text;
+      if (/anything else/i.test(last)) break;
+      el = extPersona(last);
+    }
+    const tx = async (msg) => (await handleUserMessage(ex, msg)).state.ctx;
+    check('late changes (outside): "wait, the fence is actually 60 feet"', (await tx("wait, the fence is actually 60 feet")).fenceLinearFeet === 60, "");
+    const fm = await handleUserMessage(ex, "actually the fence is metal");
+    check('late changes (outside): "actually the fence is metal" changes the fence material', (fm.state.ctx.itemAnswers ?? {})["fence.material"] === "iron", JSON.stringify(fm.state.ctx.itemAnswers));
+    check('late changes (outside): "wait, the deck is 400 square feet"', (await tx("wait, the deck is 400 square feet")).deckSqft === 400, "");
+    check('late changes (outside): "on second thought, make it a two car garage"', (await tx("on second thought, make it a two car garage")).garageDoor === "double", "");
+    check('late changes (outside): "actually include the gutters too"', (await tx("actually include the gutters too")).gutters === "yes", "");
+    const sh = await tx("wait, make it 4 shutters");
+    check('late changes (outside): "wait, make it 4 shutters" (the outside ones)', sh.exteriorShutterCount === 4 && sh.interiorShutters !== "yes", String(sh.exteriorShutterCount));
+    const intPersona = (b) => {
+      b = b.toLowerCase();
+      if (/zip/.test(b)) return "92109";
+      if (/timeline|when would/.test(b)) return "in a month, vacant";
+      if (/how many.*(cabinet|door.*drawer)|doors and drawer/.test(b)) return "30";
+      if (/style/.test(b) && /cabinet/.test(b)) return "flat slab";
+      if (/(holding up|good shape|worn).*cabinet|cabinets.*holding/.test(b)) return "good shape";
+      if (/finish|painted before|bare|stained/.test(b) && /cabinet/.test(b)) return "painted";
+      if (/inside|outsides/.test(b) && /cabinet/.test(b)) return "just the outsides";
+      if (/spray|brush/.test(b)) return "brushed";
+      if (/how many chairs|how many.*pieces/.test(b)) return "4";
+      if (/kind of chairs|chairs.*kind/.test(b)) return "dining chairs";
+      if (/which surfaces/.test(b)) return "walls and ceilings";
+      if (/same color|something new|changing it up/.test(b)) return "same color";
+      if (/paint in mind|choose/.test(b)) return "painter choice";
+      if (/cabinets/.test(b)) return "yes";
+      return "no";
+    };
+    let it = makeInitialState();
+    let il = "I need the inside of my house painted, 3 bedrooms, 2 bathrooms, 1500 sq ft, one story, the kitchen cabinets and 4 dining chairs too";
+    for (let i2 = 0; i2 < 50; i2++) {
+      it = (await handleUserMessage(it, il)).state;
+      const last = it.history.filter((m2) => m2.role === "bot").pop().text;
+      if (/anything else/i.test(last)) break;
+      il = intPersona(last);
+    }
+    const ti = async (msg) => (await handleUserMessage(it, msg)).state.ctx;
+    check('late changes (inside): "wait, the cabinets are shaker style"', (await ti("wait, the cabinets are shaker style")).cabinetStyle === "shaker", "");
+    check('late changes (inside): "actually there are 45 cabinet doors and drawers"', (await ti("actually there are 45 cabinet doors and drawers")).cabinetDoorCount === 45, "");
+    check('late changes (inside): "on second thought, spray the cabinets"', (await ti("on second thought, spray the cabinets")).cabinetMethod === "sprayed", "");
+    check('late changes (inside): "wait, paint the inside of the cabinets too"', (await ti("wait, paint the inside of the cabinets too")).cabinetScope === "inside_too", "");
+    check('late changes (inside): "actually there are 6 chairs"', (await ti("actually there are 6 chairs")).chairCount === 6, "");
   }
   const rude3 = await play(["a deck", "600 sq ft", "screw you", "on the ground"]);
   check("review: an insult is answered once and set aside right away", /keep this friendly/i.test(rude3.turns[2]) && rude3.state.history.some((m2) => m2.role === "user" && m2.text === "screw you" && m2.setAside), rude3.turns[2]);

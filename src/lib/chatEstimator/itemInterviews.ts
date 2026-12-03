@@ -105,6 +105,12 @@ function locate(topicId: string | null | undefined): { spec: ItemSpec; q: ItemQu
   return null;
 }
 
+/** The key an item question's answer is stored under in ctx.itemAnswers ("fence.material"), or null if this is not an item question. */
+export const itemAnswerKey = (topicId: string | null | undefined): string | null => {
+  const found = locate(topicId);
+  return found ? `${found.spec.key}.${found.q.key}` : null;
+};
+
 export const itemTopicLabel = (topicId: string | null | undefined): string | null => locate(topicId)?.q.label ?? null;
 export const itemTopicHint = (topicId: string | null | undefined): string | null => locate(topicId)?.q.hint ?? null;
 

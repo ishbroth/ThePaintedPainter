@@ -1807,7 +1807,13 @@ export function extractAll(text: string, prev: EstimatorContext, lastBotTopicId:
     patch.cabinetScope = 'inside_too';
     acks.push('cabinet interiors');
   }
-  if (interiorDetails.interiorShutters && prev.interiorShutters === 'no') {
+  // "shutters" on an outside job are the outside ones; only an inside job reads them as interior shutters
+  if (interiorDetails.interiorShutters && ((patch.projectType ?? prev.projectType) === 'exterior')) {
+    if (prev.exteriorShutters === 'no') {
+      patch.exteriorShutters = 'yes';
+      acks.push('shutters');
+    }
+  } else if (interiorDetails.interiorShutters && prev.interiorShutters === 'no') {
     patch.interiorShutters = 'yes';
     acks.push('interior shutters');
   }

@@ -788,6 +788,83 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
     check('late changes: "I want to change something" shows what is on record and asks what', /what i have so far/i.test(ask.history[ask.history.length - 1].text) && /what would you like to change/i.test(ask.history[ask.history.length - 1].text), ask.history[ask.history.length - 1].text);
   }
 
+  // the same, for the rarer things: an outside job with a fence, a deck, a garage and shutters; an inside job with cabinets and chairs
+  {
+    const extPersona = (b: string): string => {
+      b = b.toLowerCase();
+      if (/zip/.test(b)) return '92109';
+      if (/timeline|when would/.test(b)) return 'in a month, vacant';
+      if (/linear feet|how long.*fence|fence.*long/.test(b)) return '40 feet, 6 feet tall';
+      if (/how tall|how high/.test(b)) return '6 feet';
+      if (/how big.*deck|deck.*square|size.*deck/.test(b)) return '12 by 15';
+      if (/made of|material/.test(b)) return 'wood';
+      if (/bare|stained|painted.*now|on the .* now/.test(b)) return 'stained';
+      if (/paint or stain|painted or stained|goal/.test(b)) return 'paint';
+      if (/garage/.test(b) && /how many|one or two/.test(b)) return 'one';
+      if (/garage/.test(b)) return 'yes';
+      if (/gutters/.test(b)) return 'no';
+      if (/shutter/.test(b) && /how many/.test(b)) return '6';
+      if (/shutters/.test(b)) return 'yes';
+      if (/both sides|sides/.test(b)) return 'just my side';
+      if (/gates?/.test(b)) return 'one gate';
+      if (/condition|shape/.test(b)) return 'good';
+      if (/ground|raised|level/.test(b)) return 'on the ground';
+      if (/same color|different color|something new/.test(b)) return 'same color';
+      if (/paint in mind|choose/.test(b)) return 'painter choice';
+      return 'no';
+    };
+    let ex = makeInitialState();
+    let el = 'I need the outside of my house painted, stucco, 2000 sq ft, two stories, also the fence, the deck, the garage door and shutters';
+    for (let i = 0; i < 50; i++) {
+      ex = (await handleUserMessage(ex, el)).state;
+      const last = ex.history.filter((m) => m.role === 'bot').pop()!.text;
+      if (/anything else/i.test(last)) break;
+      el = extPersona(last);
+    }
+    const tx = async (msg: string) => (await handleUserMessage(ex, msg)).state.ctx as unknown as Record<string, unknown>;
+    check('late changes (outside): "wait, the fence is actually 60 feet"', (await tx('wait, the fence is actually 60 feet')).fenceLinearFeet === 60, '');
+    const fm = await handleUserMessage(ex, 'actually the fence is metal');
+    check('late changes (outside): "actually the fence is metal" changes the fence material', ((fm.state.ctx.itemAnswers ?? {}) as Record<string, string>)['fence.material'] === 'iron', JSON.stringify(fm.state.ctx.itemAnswers));
+    check('late changes (outside): "wait, the deck is 400 square feet"', (await tx('wait, the deck is 400 square feet')).deckSqft === 400, '');
+    check('late changes (outside): "on second thought, make it a two car garage"', (await tx('on second thought, make it a two car garage')).garageDoor === 'double', '');
+    check('late changes (outside): "actually include the gutters too"', (await tx('actually include the gutters too')).gutters === 'yes', '');
+    const sh = await tx('wait, make it 4 shutters');
+    check('late changes (outside): "wait, make it 4 shutters" (the outside ones)', sh.exteriorShutterCount === 4 && sh.interiorShutters !== 'yes', String(sh.exteriorShutterCount));
+
+    const intPersona = (b: string): string => {
+      b = b.toLowerCase();
+      if (/zip/.test(b)) return '92109';
+      if (/timeline|when would/.test(b)) return 'in a month, vacant';
+      if (/how many.*(cabinet|door.*drawer)|doors and drawer/.test(b)) return '30';
+      if (/style/.test(b) && /cabinet/.test(b)) return 'flat slab';
+      if (/(holding up|good shape|worn).*cabinet|cabinets.*holding/.test(b)) return 'good shape';
+      if (/finish|painted before|bare|stained/.test(b) && /cabinet/.test(b)) return 'painted';
+      if (/inside|outsides/.test(b) && /cabinet/.test(b)) return 'just the outsides';
+      if (/spray|brush/.test(b)) return 'brushed';
+      if (/how many chairs|how many.*pieces/.test(b)) return '4';
+      if (/kind of chairs|chairs.*kind/.test(b)) return 'dining chairs';
+      if (/which surfaces/.test(b)) return 'walls and ceilings';
+      if (/same color|something new|changing it up/.test(b)) return 'same color';
+      if (/paint in mind|choose/.test(b)) return 'painter choice';
+      if (/cabinets/.test(b)) return 'yes';
+      return 'no';
+    };
+    let it = makeInitialState();
+    let il = 'I need the inside of my house painted, 3 bedrooms, 2 bathrooms, 1500 sq ft, one story, the kitchen cabinets and 4 dining chairs too';
+    for (let i = 0; i < 50; i++) {
+      it = (await handleUserMessage(it, il)).state;
+      const last = it.history.filter((m) => m.role === 'bot').pop()!.text;
+      if (/anything else/i.test(last)) break;
+      il = intPersona(last);
+    }
+    const ti = async (msg: string) => (await handleUserMessage(it, msg)).state.ctx as unknown as Record<string, unknown>;
+    check('late changes (inside): "wait, the cabinets are shaker style"', (await ti('wait, the cabinets are shaker style')).cabinetStyle === 'shaker', '');
+    check('late changes (inside): "actually there are 45 cabinet doors and drawers"', (await ti('actually there are 45 cabinet doors and drawers')).cabinetDoorCount === 45, '');
+    check('late changes (inside): "on second thought, spray the cabinets"', (await ti('on second thought, spray the cabinets')).cabinetMethod === 'sprayed', '');
+    check('late changes (inside): "wait, paint the inside of the cabinets too"', (await ti('wait, paint the inside of the cabinets too')).cabinetScope === 'inside_too', '');
+    check('late changes (inside): "actually there are 6 chairs"', (await ti('actually there are 6 chairs')).chairCount === 6, '');
+  }
+
   // an insult early on is answered once, kindly, and set aside at that moment: the price at the end is not stopped by it a second time
   const rude3 = await play(['a deck', '600 sq ft', 'screw you', 'on the ground']);
   check('review: an insult is answered once and set aside right away', /keep this friendly/i.test(rude3.turns[2]) && rude3.state.history.some((m) => m.role === 'user' && m.text === 'screw you' && m.setAside), rude3.turns[2]);

@@ -16852,6 +16852,53 @@ function friendlyDate(iso2) {
   return d2.getFullYear() > thisYear + 1 || d2.getFullYear() < thisYear ? text + ", " + d2.getFullYear() : text;
 }
 
+// src/lib/chatEstimator/spokenDigits.ts
+init_define_import_meta_env();
+var WORDS = {
+  zero: "0",
+  oh: "0",
+  one: "1",
+  two: "2",
+  three: "3",
+  four: "4",
+  five: "5",
+  six: "6",
+  seven: "7",
+  eight: "8",
+  nine: "9"
+};
+var isDigitToken = (t2) => /^\d$/.test(t2) || t2 in WORDS;
+var digitOf = (t2) => t2 in WORDS ? WORDS[t2] : t2;
+function spokenDigitsToNumbers(text, minRun = 2) {
+  const parts = text.split(/(\s+|-|,)/);
+  const out = [];
+  let i2 = 0;
+  while (i2 < parts.length) {
+    const tok = parts[i2].toLowerCase().replace(/[.!?]+$/, "");
+    if (parts[i2] && isDigitToken(tok)) {
+      let j = i2;
+      const digits = [];
+      while (j < parts.length) {
+        const t2 = parts[j].toLowerCase().replace(/[.!?]+$/, "");
+        if (parts[j] && isDigitToken(t2)) {
+          digits.push(digitOf(t2));
+          j++;
+          if (j < parts.length && /^(\s+|-|,)$/.test(parts[j]) && j + 1 < parts.length && isDigitToken(parts[j + 1].toLowerCase().replace(/[.!?]+$/, ""))) j++;
+          else break;
+        } else break;
+      }
+      if (digits.length >= minRun) {
+        out.push(digits.join(""));
+        i2 = j;
+        continue;
+      }
+    }
+    out.push(parts[i2]);
+    i2++;
+  }
+  return out.join("");
+}
+
 // src/lib/chatEstimator/scopeWords.ts
 init_define_import_meta_env();
 var NOT_A_LIMIT = [
@@ -16932,7 +16979,7 @@ function parseIntLoose(s) {
   return null;
 }
 function extractZip(text) {
-  const m2 = text.match(/\b(\d{5})(?:-\d{4})?\b/);
+  const m2 = spokenDigitsToNumbers(text, 5).match(/\b(\d{5})(?:-\d{4})?\b/);
   return m2 ? m2[1] : null;
 }
 function extractSquareFeet(text) {
@@ -17243,14 +17290,15 @@ function extractDamageSignals(text) {
 }
 function extractAccessSignals(text) {
   const t2 = text.toLowerCase();
+  const notVacant = /\b(?:not|isn'?t|is not|no longer|wasn'?t)\s+(?:vacant|empty)\b/.test(t2);
   return {
     // Bare "occupied" matters here, not just descriptive phrasing — it's
     // literally one of this topic's own suggested chip labels ("Vacant" /
     // "Furnished" / "Occupied"), so a customer just answering with that
     // exact word must register, not just longer phrases like "we live here".
-    occupied: /\b(occupied|we live|i live|living here|lived[\s-]?in|live in it|we'?re still (?:here|in)|kids at home|pets at home|people living)\b/.test(t2),
+    occupied: notVacant || /\b(occupied|we live|i live|living here|lived[\s-]?in|live in it|we'?re still (?:here|in)|kids at home|pets at home|people living)\b/.test(t2),
     furnished: /\b(furnished|furniture in|moved in|all our stuff)\b/.test(t2),
-    vacant: /\b(vacant|empty|no one lives|not moved in|before we move)\b/.test(t2),
+    vacant: !notVacant && /\b(vacant|empty|no one lives|not moved in|before we move)\b/.test(t2),
     asap: /\b(asap|urgent|as soon as possible|this week|by (?:next )?weekend|rush)\b/.test(t2)
   };
 }
@@ -17374,8 +17422,8 @@ function extractInteriorSurfaceDetails(text) {
 }
 function extractCeilingHeight(text, asked = false) {
   const t2 = text.toLowerCase();
-  const WORDS = { nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, eighteen: 18, twenty: 20 };
-  const num2 = (s) => WORDS[s] ?? parseInt(s, 10);
+  const WORDS2 = { nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, eighteen: 18, twenty: 20 };
+  const num2 = (s) => WORDS2[s] ?? parseInt(s, 10);
   const fromFeet = (n) => n >= 16 && n <= 40 ? "vaulted_mixed" : n >= 12 && n < 16 ? "twelve_plus" : n >= 10 && n < 12 ? "ten_plus" : n === 9 ? "nine_foot" : null;
   if (/\b(vaulted|cathedral|double[\s-]height|two[\s-]stor(?:y|ey)\s+(?:foyer|entry|entryway|living room|great room|ceiling)|soaring|loft(?:ed)? ceilings?|beamed vaulted)\b/.test(t2)) return "vaulted_mixed";
   const NUM2 = "(\\d{1,2}|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|eighteen|twenty)";
@@ -18183,7 +18231,12 @@ function extractAll(text, prev, lastBotTopicId = null) {
     patch.cabinetScope = "inside_too";
     acks.push("cabinet interiors");
   }
-  if (interiorDetails.interiorShutters && prev.interiorShutters === "no") {
+  if (interiorDetails.interiorShutters && (patch.projectType ?? prev.projectType) === "exterior") {
+    if (prev.exteriorShutters === "no") {
+      patch.exteriorShutters = "yes";
+      acks.push("shutters");
+    }
+  } else if (interiorDetails.interiorShutters && prev.interiorShutters === "no") {
     patch.interiorShutters = "yes";
     acks.push("interior shutters");
   }
@@ -18471,11 +18524,11 @@ function parseClosetKinds(text) {
   take("reach", new RegExp("\\b" + CLOSET_N + "\\s+" + SOFT + "(?:standard|regular|normal|average|medium|typical|ordinary|mid[\\s-]?sized?)\\s+(?:ones?|closets?)\\b", "g"), true);
   take("large", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:(?:large|big|huge|oversized|giant|master)\\s+walk[\\s-]?ins?(?:\\s+closets?)?|dressing[\\s-]?rooms?)", "g"), true);
   take("walkin", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?walk[\\s-]?ins?(?:\\s+closets?)?", "g"), true);
-  take("small", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:(?:coat|linen|pantry|broom|utility|hall(?:way)?|small|tiny|little|shallow|storage|entry)\\s+closets?|pantr(?:y|ies))", "g"), true);
+  take("small", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:(?:(?:small|tiny|little|big|large)\\s+)?(?:coat|linen|pantry|broom|utility|hall(?:way)?|small|tiny|little|shallow|storage|entry)\\s+closets?|pantr(?:y|ies))", "g"), true);
   take("reach", new RegExp("(?:\\b" + CLOSET_N + "\\s+)?(?:standard|regular|normal|average|bedroom|reach[\\s-]?in|typical|ordinary)\\s+closets?", "g"), true);
   take("reach", new RegExp("\\b" + CLOSET_N + "\\s+(?:standard|regular|normal|average|reach[\\s-]?in|typical)\\b(?!\\s+(?:doors?|rooms?))", "g"), true);
-  take("small", new RegExp("\\b" + CLOSET_N + "\\s+(?:small|tiny|little|coat|linen|pantry)\\b(?!\\s+(?:doors?|rooms?))", "g"), true);
-  take("walkin", new RegExp("\\b" + CLOSET_N + "\\s+(?:big|large|huge|roomy|spacious|oversized)\\b(?!\\s+(?:doors?|rooms?|windows?))", "g"), true);
+  take("small", new RegExp("\\b" + CLOSET_N + "\\s+(?:small|tiny|little|coat|linen|pantry)\\b(?!\\s+(?:doors?|rooms?|windows?|coat|linen|pantry|broom|utility|hall(?:way)?|storage|entry|walk|closets?))", "g"), true);
+  take("walkin", new RegExp("\\b" + CLOSET_N + "\\s+(?:big|large|huge|roomy|spacious|oversized)\\b(?!\\s+(?:doors?|rooms?|windows?|coat|linen|pantry|broom|utility|hall(?:way)?|storage|entry|walk|closets?))", "g"), true);
   take("reach", new RegExp("\\b" + CLOSET_N + "\\s+closets?\\b", "g"), false);
   return Object.keys(kinds).length > 0 ? { kinds, typed } : null;
 }
@@ -20505,6 +20558,10 @@ function locate(topicId) {
   for (const spec of SPECS) for (const q of spec.questions) if (itemTopicId(spec, q) === topicId) return { spec, q };
   return null;
 }
+var itemAnswerKey = (topicId) => {
+  const found = locate(topicId);
+  return found ? `${found.spec.key}.${found.q.key}` : null;
+};
 function readItemAnswers(text, ctx, askedId) {
   const low = text.toLowerCase();
   const answers = { ...ctx.itemAnswers ?? {} };
@@ -21864,6 +21921,8 @@ function readRetraction(text) {
   const low = text.toLowerCase();
   const cue = RETRACT_CUE.test(low);
   if (!cue) return null;
+  const undecided = /\b(?:on second thought|second thoughts?|i\s+(?:changed|change|am changing)\s+my mind|changing my mind)\b/.test(low) && !/\b(?:never\s?mind|forget|scratch|cancel|strike)\b/.test(low);
+  if (undecided && !/\b(?:no|not|none|don'?t|do not|skip|without|leave (?:it|them|that)? ?out|leave out|remove|take (?:it|them|that) (?:out|off)|drop|nix)\b/.test(low)) return null;
   for (const t2 of TARGETS) {
     if (!t2.re.test(low)) continue;
     return { patch: t2.patch, answered: t2.answered, excluded: t2.excluded, label: t2.label };
@@ -21879,7 +21938,7 @@ var FACTS = [
   { field: "stories", label: "stories", topics: ["stories", "interior_stories"] },
   { field: "buildingCount", label: "buildings", topics: ["building_count"] }
 ];
-var CORRECTING = /\b(?:never said|never mentioned|didn'?t say|did not say|didn'?t mention|not \d|actually|i meant|correction|that'?s wrong|that was wrong|changed my mind|mis(?:spoke|typed)|typo|my mistake)\b/i;
+var CORRECTING = /\b(?:on second thought|second thoughts?|make (?:it|that)|never said|never mentioned|didn'?t say|did not say|didn'?t mention|not \d|actually|i meant|correction|that'?s wrong|that was wrong|changed my mind|mis(?:spoke|typed)|typo|my mistake)\b/i;
 var WORD_NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
 function numbersIn(text) {
   const out = [];
@@ -25913,8 +25972,9 @@ function classifyResponseStyle(avgLen) {
   return "normal";
 }
 var MAX_LLM_TURNS = 40;
+var correctionPass = false;
 async function understand(trimmed, state) {
-  const llm = state.history.length > MAX_LLM_TURNS ? null : await extractWithLLM(
+  const llm = correctionPass || state.history.length > MAX_LLM_TURNS ? null : await extractWithLLM(
     trimmed,
     state.ctx,
     state.history.map((m2) => ({ role: m2.role, text: m2.text })),
@@ -25935,6 +25995,8 @@ async function understand(trimmed, state) {
   return { intent, patch: extracted.patch, acknowledgements: extracted.acknowledgements };
 }
 var BACK_UP_RE = /^(back\s*up|go\s*back|undo(?:\s+that)?|previous\s+question)[\s.!?]*$/i;
+var HOLD_RE = /^\s*(?:wait|hold on|hold up|hang on|one (?:sec|second|moment|minute)|just a (?:sec|second|moment|minute)|give me a (?:sec|second|moment|minute)|let me think)(?:\s+(?:a\s+)?(?:sec|second|moment|minute))?\s*[.!]*\s*$/i;
+var CORRECTION_CUE = /\b(actually|on second thought|second thoughts?|correction|switch (?:it|that|them|the) to|rather|correct (?:that|myself)|let me correct|oh wait|wait,|wait,? no|no,? wait|sorry,|i meant|i mean|make that|change (?:it|that|the|my)|should (?:be|say)|instead|not [\w ]{0,20} but|never ?mind|scratch that|forget that|my bad|that'?s (?:wrong|not right|incorrect)|(?:is|it'?s|are) (?:really|actually)|no,?\s+(?:it'?s|its|the [\w ]{1,18}? (?:is|was)))\b/i;
 function snapshotOf(state) {
   return {
     ctx: state.ctx,
@@ -25972,8 +26034,11 @@ async function handleUserMessage(state, userText, customerId) {
       done: null
     };
   }
-  if (BACK_UP_RE.test(trimmed) || retraction?.generic) {
+  const afterCue = retraction?.generic ? trimmed.replace(RETRACT_CUE, " ").replace(/^[\s,.;:!?\-]+|[\s,.;:!?\-]+$/g, "").replace(/\s{2,}/g, " ") : "";
+  const cueCarriesFacts = /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(afterCue);
+  if (BACK_UP_RE.test(trimmed) || retraction?.generic && !cueCarriesFacts) {
     const userMsg = { role: "user", text: trimmed, timestamp: Date.now() };
+    const carryOn = afterCue.split(/\s+/).filter(Boolean).length >= 2 ? afterCue : "";
     if (!state.undoSnapshot) {
       return {
         state: {
@@ -26000,9 +26065,21 @@ async function handleUserMessage(state, userText, customerId) {
       // single-level undo — no redo, no chained back-ups
       history: [...state.history, userMsg, botMessage("No problem \u2014 backing up. " + reask)]
     };
+    if (carryOn) {
+      const quiet = { ...restored, history: [...state.history] };
+      const again = await handleUserMessage(quiet, carryOn, customerId);
+      const hist = again.state.history.slice();
+      for (let i2 = hist.length - 1; i2 >= 0; i2--) if (hist[i2].role === "user" && hist[i2].text === carryOn) {
+        hist[i2] = { ...hist[i2], text: trimmed };
+        break;
+      }
+      return { ...again, state: { ...again.state, history: hist } };
+    }
     return { state: restored, done: null };
   }
   const preTurnSnapshot = snapshotOf(state);
+  const changed = await correctEarlierAnswer(state, trimmed, customerId);
+  if (changed) return { ...changed, state: { ...changed.state, undoSnapshot: preTurnSnapshot } };
   const result = await processMessage(state, trimmed, customerId);
   let after = result.state;
   const conflictTopic = findTopic("resolve_conflict");
@@ -26013,7 +26090,233 @@ async function handleUserMessage(state, userText, customerId) {
       history: [...after.history, botMessage(conflictTopic.ask(after.ctx))]
     };
   }
+  after = tagQuestion(after, state.history.length);
   return { ...result, state: { ...after, undoSnapshot: preTurnSnapshot } };
+}
+function tagQuestion(s, from) {
+  const topic = s.lastBotTopic;
+  if (!topic || s.history.length <= from) return s;
+  for (let i2 = s.history.length - 1; i2 >= from; i2--) {
+    const m2 = s.history[i2];
+    if (m2.role !== "bot") continue;
+    if (m2.topicId || !m2.text.includes("?")) return s;
+    const history = s.history.slice();
+    history[i2] = { ...m2, topicId: topic.id };
+    return { ...s, history };
+  }
+  return s;
+}
+var CHANGE_CUE = /\b(?:on second thought|second thoughts?|actually|wait|oh wait|hold on|correction|i meant|i mean|change (?:it|that|them|the|my)|switch (?:it|that|them|the)|make (?:it|that|them|the)|instead|rather|let'?s (?:change|redo|switch|go with)|scratch that|never ?mind|my bad|that'?s (?:wrong|not right)|not [\w ]{0,20} but)\b/i;
+var CORRECTION_TOPICS = [
+  // inside
+  { re: /\bshel(?:f|ves|ving)\b/i, ids: ["closet_shelves", "item_closets_shelves"] },
+  { re: /\bclosets?\b/i, ids: ["closet_count", "closets_included", "item_closets_contents"], excluded: "closets" },
+  { re: /\bcabinet(?:s|ry)?\b|\bvanit(?:y|ies)\b/i, ids: ["cabinet_count", "upsell_cabinets", "cabinet_style", "cabinet_finish", "cabinet_condition", "cabinet_scope", "cabinet_method"], excluded: "cabinets" },
+  { re: /\b(?:front|entry|entrance)\s+doors?\b/i, ids: ["ext_doors", "item_entry_door_finish", "item_entry_door_glass", "item_entry_door_double", "item_entry_door_sides", "item_entry_door_condition"] },
+  { re: /\bgarage\s+doors?\b|\bgarage\b(?!\s+floor)/i, ids: ["ext_garage", "ext_garage_count", "item_garage_door_material", "item_garage_door_style", "item_garage_door_inside", "item_garage_door_condition"] },
+  { re: /\b(?:patio|french)\s+doors?\b/i, ids: [] },
+  { re: /\bdoors?\b/i, ids: ["door_count", "upsell_doors", "item_int_doors_style", "item_int_doors_sides"], excluded: "doors" },
+  { re: /\bwindows?\b/i, ids: ["window_count", "ext_window_count", "ext_windows", "item_windows_style", "item_windows_material", "item_windows_height"] },
+  { re: /\bpopcorn\b/i, ids: ["popcorn_extent", "ceiling_type"] },
+  { re: /\b(?:textured|knockdown|orange peel)\b/i, ids: ["ceiling_type"] },
+  { re: /\bceilings?\b[^.?!]*\b(?:\d+\s*(?:ft|feet|foot)|tall|high|height)\b|\b\d+\s*(?:ft|feet|foot)\s+ceilings?\b|ceiling height/i, ids: ["ceiling_height", "ceiling_height_tall"] },
+  { re: /\bceilings?\b/i, ids: ["upsell_ceilings"], excluded: "ceilings" },
+  { re: /\b(?:crown|chair rail|wainscot(?:ing)?)\b/i, ids: ["upsell_special_trim"] },
+  { re: /\b(?:baseboards?|trim)\b/i, ids: ["trim_door_finish", "upsell_trim", "trim_scope", "ext_trim", "ext_trim_material"], excluded: "trim" },
+  { re: /\bfireplace|mantel|hearth\b/i, ids: ["item_fireplace_material", "item_fireplace_look", "item_fireplace_height", "item_fireplace_soot", "item_fireplace_firebox"] },
+  { re: /\bbeams?\b/i, ids: ["item_beams_height", "item_beams_finish", "item_beams_type"] },
+  { re: /\bbuilt[- ]?ins?\b|\bbookcases?\b/i, ids: ["builtin_count", "item_built_ins_now", "item_built_ins_shape", "item_built_ins_height"] },
+  { re: /\bchairs?\b/i, ids: ["chair_count", "chair_kind"] },
+  { re: /\b(?:furniture|dresser|table|desk|nightstand)\b/i, ids: ["furniture_kind", "furniture_finish", "item_furniture_material", "item_furniture_detail", "item_furniture_where"] },
+  // outside
+  { re: /\bfenc(?:e|es|ing)\b/i, ids: ["fence_size", "fence_height", "item_fence_material", "item_fence_now", "item_fence_goal", "item_fence_sides", "item_fence_condition", "item_fence_gates"] },
+  { re: /\bdeck\b/i, ids: ["deck_size", "ext_deck_level", "ext_deck_underside", "ext_deck_railings", "ext_deck_condition", "item_deck_material", "item_deck_now", "item_deck_goal"] },
+  { re: /\bgutters?\b|\bdownspouts?\b/i, ids: ["ext_gutters", "item_gutters_material", "item_gutters_condition"] },
+  { re: /\bshutters?\b/i, ids: ["shutter_count", "item_ext_shutters_style", "item_ext_shutters_material", "item_ext_shutters_now", "item_ext_shutters_goal", "item_ext_shutters_height", "item_ext_shutters_removal"] },
+  { re: /\brailings?\b|\bbanisters?\b|\bspindles?\b|\bhandrails?\b/i, ids: ["railing_length", "item_stair_rail_material", "item_stair_rail_now", "item_stair_rail_goal", "item_stair_rail_style", "item_stair_rail_condition", "item_ext_rail_material", "item_ext_rail_now", "item_ext_rail_goal", "item_ext_rail_height", "item_ext_rail_condition"] },
+  { re: /\boverhangs?\b|\bpatio covers?\b|\bpergolas?\b|\bcarports?\b/i, ids: ["overhang_size", "item_patio_cover_structure", "item_patio_cover_material", "item_patio_cover_now", "item_patio_cover_goal", "item_patio_cover_height", "item_patio_cover_posts", "item_patio_cover_condition"] },
+  { re: /\bbalcon(?:y|ies)\b/i, ids: ["balcony_count"] },
+  { re: /\b(?:siding|stucco|hardie|brick house|wood siding|vinyl siding)\b/i, ids: ["siding"] },
+  { re: /\b(?:fascia|eaves?|soffits?)\b/i, ids: ["ext_trim", "ext_trim_material"] },
+  { re: /\b(?:units?|apartments?|buildings?)\b/i, ids: ["unit_count", "building_count"] },
+  { re: /\b(?:garage floor|epoxy)\b/i, ids: ["item_epoxy_now", "item_epoxy_condition", "item_epoxy_finish", "item_epoxy_moisture"] },
+  // everywhere
+  { re: /\b(?:colou?rs?|repaint(?:ing)?|same colou?r|different colou?r)\b/i, ids: ["color_change", "ext_color"] },
+  { re: /\b(?:brand|premium|sherwin|benjamin|behr|satin|eggshell|gloss|matte|sheen|paint grade|paint finish)\b/i, ids: ["paint_brand", "paint_grade", "paint_finish"] },
+  { re: /\b(?:vacant|empty|furnished|occupied|nobody|no one)\b|\blives? (?:here|there)\b/i, ids: ["timeline_and_access"] },
+  { re: /\b(?:rental|landlord|tenant|owner[- ]occupied|investment property)\b/i, ids: ["property_ownership"] },
+  { re: /\b(?:after[- ]hours|weekends?|nights?)\b/i, ids: ["commercial_access"] },
+  { re: /\b(?:repairs?|holes?|cracks?|peeling|water damage|wallpaper|mold|condition)\b/i, ids: ["condition", "ext_condition", "ext_repairs"] }
+];
+var ANSWER_FIELDS = {
+  paint_brand: ["paintBrand", "paintGrade", "paintFinish"],
+  paint_grade: ["paintGrade"],
+  paint_finish: ["paintFinish"],
+  closet_count: ["closetCount", "closetKinds", "closetMix"],
+  closets_included: ["closets", "closetShelving", "closetCount", "closetKinds"],
+  closet_shelves: ["closetShelving"],
+  door_count: ["doorCount"],
+  upsell_doors: ["interiorDoors", "doorsIncluded"],
+  window_count: ["windowCount"],
+  ext_window_count: ["exteriorWindowCount"],
+  ext_windows: ["exteriorWindows"],
+  cabinet_count: ["cabinetDoorCount"],
+  upsell_cabinets: ["cabinets", "cabinetLocations"],
+  cabinet_style: ["cabinetStyle"],
+  cabinet_finish: ["cabinetFinish"],
+  cabinet_condition: ["cabinetCondition"],
+  cabinet_scope: ["cabinetScope"],
+  cabinet_method: ["cabinetMethod"],
+  ceiling_height: ["ceilingHeight", "tallCeilingShare", "tallHeightKnown", "roomTraits"],
+  ceiling_height_tall: ["tallHeightKnown", "ceilingHeight"],
+  ceiling_type: ["ceilingType"],
+  popcorn_extent: ["popcornCeilingRooms"],
+  upsell_ceilings: ["interiorCeilings"],
+  upsell_special_trim: ["crownMolding", "chairRail", "wainscoting"],
+  trim_door_finish: ["trimFinish", "doorFinish"],
+  upsell_trim: ["interiorTrim"],
+  ext_trim: ["exteriorTrim", "soffitsEaves"],
+  ext_trim_material: ["trimMaterial"],
+  ext_doors: ["entryDoor"],
+  ext_garage: ["garageDoor"],
+  ext_garage_count: ["garageDoor"],
+  ext_gutters: ["gutters"],
+  color_change: ["interiorColorChange", "colorChangeScope", "colorChangeExcludedRoomCount", "colorCount"],
+  ext_color: ["exteriorColorChange"],
+  timeline_and_access: ["occupancy"],
+  property_ownership: ["propertyType"],
+  commercial_access: ["afterHoursRequired"],
+  chair_count: ["chairCount", "furnitureCountKnown"],
+  chair_kind: ["chairKind"],
+  furniture_kind: ["furnitureItems"],
+  builtin_count: ["builtInCount"],
+  fence_size: ["fenceLinearFeet", "fenceHeightFt"],
+  fence_height: ["fenceHeightFt"],
+  deck_size: ["deckSqft", "deckSize"],
+  ext_deck_level: ["deckLevel"],
+  ext_deck_underside: ["deckUnderside"],
+  ext_deck_railings: ["railings"],
+  shutter_count: ["exteriorShutterCount", "interiorShutterCount"],
+  railing_length: ["stairRailFeet"],
+  overhang_size: ["overhangSqft"],
+  balcony_count: ["balconyCount"],
+  siding: ["sidingType"],
+  unit_count: ["unitCount"],
+  building_count: ["buildingCount"]
+};
+var CTX_BOOKKEEPING = /* @__PURE__ */ new Set(["responseLengths", "extAnswered", "additionalDetails", "conflicts", "photoRequests", "photos", "roomAssumptionAddressed"]);
+function changedNotes(before, after) {
+  const out = [];
+  const a = before;
+  const b = after;
+  for (const key of /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (CTX_BOOKKEEPING.has(key)) continue;
+    if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) out.push(key);
+  }
+  return out;
+}
+async function correctEarlierAnswer(state, trimmed, customerId) {
+  if (state.askedIds.length === 0 || !CHANGE_CUE.test(trimmed)) return null;
+  const pending = state.lastBotTopic;
+  const said = trimmed.toLowerCase();
+  const wantsBack = /\b(?:include|add|put (?:it|them) back|bring (?:it|them) back|do (?:the|those)|yes|with)\b/.test(said) && !/\b(?:no|not|don'?t|without|skip|leave (?:it|them)? ?out|remove|take (?:it|them) off)\b/.test(said);
+  const targets = [];
+  for (const entry of CORRECTION_TOPICS) {
+    if (!entry.re.test(trimmed)) continue;
+    if (entry.ids.length === 0) break;
+    for (const id of entry.ids) {
+      const topic2 = findTopic(id);
+      if (!topic2 || id === pending?.id) continue;
+      if (!state.askedIds.includes(id) && !topic2.alreadyAnswered(state.ctx)) continue;
+      if (!targets.some((t2) => t2.id === id)) targets.push({ id, excluded: entry.excluded });
+    }
+    break;
+  }
+  if (targets.length === 0) {
+    if (/\b(?:change|fix|correct|redo|update|go back)\b/i.test(trimmed) && /\b(?:something|a few things|what i said|my answer|an answer|one of (?:them|those)|that)\b/i.test(trimmed) && !/\d/.test(trimmed)) {
+      const recap = scopeRecap(state.ctx);
+      return {
+        state: { ...state, history: [...state.history, { role: "user", text: trimmed, timestamp: Date.now(), setAside: true }, botMessage(`Of course. Here's what I have so far: ${recap} What would you like to change?`)] },
+        done: null
+      };
+    }
+    return null;
+  }
+  const justNamed = /\b(?:redo|re-?do|revisit|change|fix|update|go back to|let me change)\b/i.test(trimmed) && !/\d/.test(trimmed) && !/\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|premium|standard|budget|same|different|vacant|furnished|painted|stained|bare|include|add|no|not|without|skip)\b/i.test(trimmed);
+  let ctx = state.ctx;
+  const chips = [];
+  let transcript = state.transcript;
+  let askedIds = state.askedIds;
+  for (const target of justNamed ? [] : targets) {
+    const topic2 = findTopic(target.id);
+    const initial = makeInitialState().ctx;
+    const fields = ANSWER_FIELDS[target.id] ?? [];
+    const cleared = { ...ctx };
+    for (const f of fields) cleared[f] = initial[f];
+    const itemKey = itemAnswerKey(target.id);
+    if (itemKey) {
+      const { [itemKey]: _old, ...rest } = ctx.itemAnswers ?? {};
+      cleared.itemAnswers = rest;
+    }
+    cleared.extAnswered = (ctx.extAnswered ?? []).filter((x) => x !== target.id);
+    if (wantsBack && target.excluded) {
+      cleared.excludedSurfaces = (ctx.excludedSurfaces ?? []).filter((x) => x !== target.excluded);
+      cleared.extAnswered = (ctx.extAnswered ?? []).filter((x) => x !== target.id);
+    }
+    correctionPass = true;
+    let trial;
+    try {
+      trial = await processMessage({ ...state, ctx: cleared, lastBotTopic: topic2, transcript, askedIds }, trimmed, customerId);
+    } finally {
+      correctionPass = false;
+    }
+    if (trial.done) continue;
+    const merged = { ...trial.state.ctx };
+    const before = ctx;
+    for (const f of fields) if (JSON.stringify(merged[f]) === JSON.stringify(initial[f])) merged[f] = before[f];
+    if (wantsBack && target.excluded && !fields.includes("excludedSurfaces") && JSON.stringify(merged.excludedSurfaces) === JSON.stringify(cleared.excludedSurfaces)) {
+    }
+    if (itemKey && merged.itemAnswers?.[itemKey] == null) merged.itemAnswers = before.itemAnswers;
+    const itemChanged = !!itemKey && JSON.stringify((merged.itemAnswers ?? {})[itemKey]) !== JSON.stringify((before.itemAnswers ?? {})[itemKey]);
+    const answerChanged = itemChanged || (fields.length > 0 ? fields.some((f) => JSON.stringify(merged[f]) !== JSON.stringify(before[f])) : !itemKey && changedNotes(ctx, merged).length > 0);
+    if (!answerChanged) continue;
+    ctx = merged;
+    transcript = trial.state.transcript;
+    askedIds = [.../* @__PURE__ */ new Set([...askedIds, ...trial.state.askedIds])];
+    const userTurn = trial.state.history[state.history.length];
+    for (const c2 of userTurn?.ackChips ?? []) if (!chips.includes(c2)) chips.push(c2);
+  }
+  const userMsg = { role: "user", text: trimmed, timestamp: Date.now(), ...chips.length > 0 ? { ackChips: chips } : {} };
+  if (!justNamed && chips.length + changedNotes(state.ctx, ctx).length > 0 && JSON.stringify(ctx) !== JSON.stringify(state.ctx)) {
+    const open = pending && !pending.alreadyAnswered(ctx) ? pending : pickNextTopic(ctx, askedIds);
+    const what = chips.length > 0 ? chips.slice(0, 3).join(", ") : "that";
+    const lead = `No problem, I've updated ${what}.`;
+    return {
+      state: {
+        ...state,
+        ctx,
+        transcript,
+        askedIds: open && !askedIds.includes(open.id) ? [...askedIds, open.id] : askedIds,
+        lastBotTopic: open ?? state.lastBotTopic,
+        finalEstimate: null,
+        history: [...state.history, userMsg, botMessage(open ? `${lead} ${open.ask(ctx)}` : `${lead} Anything else I should know?`)]
+      },
+      done: null
+    };
+  }
+  const topic = findTopic(targets[0].id);
+  const lifted = wantsBack && targets[0].excluded ? { ...state.ctx, excludedSurfaces: (state.ctx.excludedSurfaces ?? []).filter((x) => x !== targets[0].excluded), extAnswered: (state.ctx.extAnswered ?? []).filter((x) => x !== targets[0].id) } : state.ctx;
+  return {
+    state: {
+      ...state,
+      ctx: lifted,
+      lastBotTopic: topic,
+      finalEstimate: null,
+      askedIds: state.askedIds.includes(topic.id) ? state.askedIds : [...state.askedIds, topic.id],
+      history: [...state.history, userMsg, botMessage(`Sure, let's change that. ${topic.ask(lifted)}`)]
+    },
+    done: null
+  };
 }
 async function processMessage(state, trimmed, customerId) {
   if ((state.ctx.conflicts?.length ?? 0) > 0 && state.lastBotTopic?.id === "resolve_conflict") state = { ...state, ctx: settleConflicts(state.ctx, trimmed) };
@@ -26043,11 +26346,33 @@ async function processMessage(state, trimmed, customerId) {
     done: null
   });
   const recap = recapSentence(recentRecognized(state.history));
+  if (state.lastBotTopic && HOLD_RE.test(trimmed)) {
+    return {
+      state: { ...state, history: [...state.history, { role: "user", text: trimmed, timestamp: Date.now(), setAside: true }, botMessage(`Sure, take your time. ${state.lastBotTopic.ask(state.ctx)}`)] },
+      done: null
+    };
+  }
+  if (state.lastBotTopic?.id === "location" && !state.ctx.zipCode) {
+    const spoken = spokenDigitsToNumbers(trimmed, 2);
+    const words = trimmed.split(/\s+/).filter(Boolean).length;
+    if (!extractZip(trimmed) && /\b\d{2,4}\b/.test(spoken) && words <= 6 && !/\b(sq|square|feet|foot|ft|bed|bedrooms?|bath|bathrooms?|stor(?:y|ies)|doors?|windows?|rooms?|years?|units?)\b/i.test(trimmed)) {
+      return {
+        state: { ...state, history: [...state.history, { role: "user", text: trimmed, timestamp: Date.now(), setAside: true }, botMessage("I need all five digits of the ZIP code, like 91941. What's the ZIP code?")] },
+        done: null
+      };
+    }
+  }
   {
     const heat = profanityScan(trimmed);
     if (heat.strong > 0 || heat.insult) {
       const again = state.lastBotTopic ? state.lastBotTopic.ask(state.ctx) : "What do you need painted?";
-      return asBot({}, `Let's keep this friendly. I'm here to get you a price for a painting job. ${again}`);
+      return {
+        state: {
+          ...state,
+          history: [...state.history, { role: "user", text: trimmed, timestamp: Date.now(), setAside: true }, botMessage(`Let's keep this friendly. I'm here to get you a price for a painting job. ${again}`)]
+        },
+        done: null
+      };
     }
   }
   if (state.askedIds.length > 0 && isPushback(trimmed)) {
@@ -26527,7 +26852,7 @@ ${trimmed}`.trim();
       ctxWithExplicit.zipFromHistory = false;
     }
   }
-  if (/\b(actually|correction|correct that|oh wait|wait,|sorry,|i meant|make that|change (?:it|that|the|my)|should (?:be|say)|instead|not [\w ]{0,20} but)\b/i.test(trimmed)) {
+  if (CORRECTION_CUE.test(trimmed)) {
     const zipFix = extractZip(trimmed);
     if (zipFix && zipFix !== ctxWithExplicit.zipCode) {
       ctxWithExplicit.zipCode = zipFix;
@@ -26539,6 +26864,21 @@ ${trimmed}`.trim();
     if (sqftFix && sqftFix !== ctxWithExplicit.squareFeet) {
       ctxWithExplicit.squareFeet = sqftFix;
       acknowledgements.push(`updated the size to ${sqftFix.toLocaleString()} sqft`);
+    }
+    const bedFix = extractBedroomCount(trimmed);
+    if (bedFix && bedFix !== state.ctx.bedroomCount) {
+      ctxWithExplicit.bedroomCount = bedFix;
+      acknowledgements.push(`updated the bedrooms to ${bedFix}`);
+    }
+    const bathFix = extractBathroomCount(trimmed);
+    if (bathFix && bathFix !== state.ctx.bathroomCount) {
+      ctxWithExplicit.bathroomCount = bathFix;
+      acknowledgements.push(`updated the bathrooms to ${bathFix}`);
+    }
+    const storiesFix = extractStories(trimmed);
+    if (storiesFix && state.ctx.stories && storiesFix !== state.ctx.stories) {
+      ctxWithExplicit.stories = storiesFix;
+      acknowledgements.push(`updated the floors to ${storiesFix}`);
     }
     const dateFix = extractTiming(trimmed);
     if (dateFix.startDate && dateFix.startDate !== ctxWithExplicit.startDate) {
