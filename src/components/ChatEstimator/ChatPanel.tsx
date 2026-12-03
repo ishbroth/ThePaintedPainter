@@ -17,6 +17,7 @@ import { CHAT_STATE_KEY, QUOTE_EXPIRES_KEY, QUOTE_RESULT_KEY, PRICE_HOLD_MINUTES
 import { composerPrompt, GENERIC_PROMPT } from '../../lib/promptHints';
 import { isTTSSupported, speak, stopSpeaking, setupSpeechUnlock, prefetchSpeech, waitForSpeechEnd } from '../../lib/textToSpeech';
 import { isVoiceInputSupported, startVoiceTurn, stopVoiceTurn } from '../../lib/voiceInput';
+import { noteFor } from '../../lib/chatEstimator/promptNotes';
 import { uploadQuotePhoto, analyzeQuotePhoto } from '../../lib/chatEstimator/photoUpload';
 import PhotoPopup from './PhotoPopup';
 import { loadAccountChatState, saveAccountChatState, deleteAccountChatState } from '../../lib/chatEstimator/accountPersistence';
@@ -867,6 +868,7 @@ const ChatPanel = () => {
                   </button>
                 )}
               </div>
+              {m.role === 'bot' && noteFor(m, state.ctx) && <div className="chat-bubble-note">{noteFor(m, state.ctx)}</div>}
               {m.ackChips && m.ackChips.length > 0 && (
                 <div className="chat-ack-chips">
                   {m.ackChips.map((c) => (

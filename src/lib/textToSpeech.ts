@@ -16,6 +16,7 @@
 //      speaking the link text, so only the surrounding sentence is heard.
 
 import { splitPrompt } from './promptHints';
+import { spokenCore } from './promptParts';
 import { neuralVoiceAvailable, speakNeural, stopNeural, unlockNeuralAudio, isNeuralBusy, prefetchNeural, seedNeural, neuralJustStalled } from './neuralVoice';
 import { GREETING_TEXT } from './greeting';
 
@@ -230,9 +231,12 @@ export function speak(text: string): Promise<void> {
   return Promise.resolve();
 }
 
-/** What is said aloud: a question is trimmed to just the question (its options go in the typing box); anything else is read in full. */
+/** What is said aloud: just the first idea, the question itself (its options go in the typing box and the extra sentences stay on screen). */
 function forVoice(text: string): string {
-  return text.includes('?') ? splitPrompt(text).spoken : text;
+  // the opening line is a recorded greeting that is played whole
+  if (text.trim() === GREETING_TEXT.trim()) return text.includes('?') ? splitPrompt(text).spoken : text;
+  // anything else: only the first idea (the question), so it is quick and the extra lines are left for the eyes
+  return spokenCore(text);
 }
 
 // The opening line is recorded (same server voice) and shipped with the app, so it plays at once inside the tap on a phone.

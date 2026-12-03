@@ -20,14 +20,14 @@
 import type { EstimatorContext, EstimateBreakdown, EstimateLineItem, UserResponseStyle } from '../types';
 import { calculateEstimate } from '../estimateEngine';
 import { supabase } from '../supabase';
-import { extractAll, extractExteriorFeatures, extractCeilingHeight, extractPhotoTriggers, extractTimeline, extractPropertyType, extractAccessSignals, extractZip, extractSquareFeet } from './extractors';
+import { extractAll, extractExteriorFeatures, extractCeilingHeight, extractPhotoTriggers, extractTimeline, extractPropertyType, extractAccessSignals, extractZip, extractSquareFeet, extractBedroomCount, extractBathroomCount, extractStories } from './extractors';
 import { getStateFromZip } from '../zipCodeData';
 import { hasScopeLimiter } from './scopeWords';
 import { lookupZipCity } from '../zipLookup';
 import { reviewLocally, reviewWithAI, hasPaintingScope, keepMessage, isFlaggedMessage, profanityScan, type ReviewResult } from './conversationReview';
 import { saysItemsOnly } from './items';
 import { isDenial, denialIsAboutScope, recentRecognized, recapSentence } from './clarify';
-import { readRetraction } from './retractions';
+import { readRetraction, RETRACT_CUE } from './retractions';
 import { holdConflicts, settleConflicts } from './conflicts';
 import { extractTiming, timelineFromStart } from './dateParsing';
 import { defaultAssumptions, applyAssumptions, type Assumption } from './defaultAssumptions';
@@ -53,6 +53,7 @@ import { answeredEarlier } from './transcriptCheck';
 import { isPushback, narrowingPatch, scopeRecap } from './pushback';
 import { readRoomTraits } from './roomTraits';
 import { friendlyDate } from './dateParsing';
+import { spokenDigitsToNumbers } from './spokenDigits';
 import { readDeckDetails, isDeckTalk } from './deckDetails';
 import { readItemAnswers } from './itemInterviews';
 import { detectFriction, type FrictionEvent } from './selfCheck';
@@ -436,6 +437,12 @@ async function understand(
 // how the model would classify it.
 const BACK_UP_RE = /^(back\s*up|go\s*back|undo(?:\s+that)?|previous\s+question)[\s.!?]*$/i;
 
+/** "Wait a minute", "hold on", "one sec": a pause, not an answer. */
+const HOLD_RE = /^\s*(?:wait|hold on|hold up|hang on|one (?:sec|second|moment|minute)|just a (?:sec|second|moment|minute)|give me a (?:sec|second|moment|minute)|let me think)(?:\s+(?:a\s+)?(?:sec|second|moment|minute))?\s*[.!]*\s*$/i;
+
+/** Words that mean "I'm fixing something I said before" (read alongside the facts in the same message, which then replace the old ones). */
+const CORRECTION_CUE = /\b(actually|correction|correct (?:that|myself)|let me correct|oh wait|wait,|wait,? no|no,? wait|sorry,|i meant|i mean|make that|change (?:it|that|the|my)|should (?:be|say)|instead|not [\w ]{0,20} but|never ?mind|scratch that|forget that|my bad|that'?s (?:wrong|not right|incorrect)|(?:is|it'?s|are) (?:really|actually)|no,?\s+(?:it'?s|its|the [\w ]{1,18}? (?:is|was)))\b/i;
+
 function snapshotOf(state: ChatState): ChatSnapshot {
   return {
     ctx: state.ctx,
@@ -477,8 +484,13 @@ export async function handleUserMessage(state: ChatState, userText: string, cust
       done: null,
     };
   }
-  if (BACK_UP_RE.test(trimmed) || retraction?.generic) {
+  // what comes after the cue ("scratch that, only the bedrooms" -> "only the bedrooms")
+  const afterCue = retraction?.generic ? trimmed.replace(RETRACT_CUE, ' ').replace(/^[\s,.;:!?\-]+|[\s,.;:!?\-]+$/g, '').replace(/\s{2,}/g, ' ') : '';
+  const cueCarriesFacts = /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(afterCue);
+  if (BACK_UP_RE.test(trimmed) || (retraction?.generic && !cueCarriesFacts)) {
     const userMsg: ChatMessage = { role: 'user', text: trimmed, timestamp: Date.now() };
+    // the rest of the message is kept, and read as a message of its own after the back-up
+    const carryOn = afterCue.split(/\s+/).filter(Boolean).length >= 2 ? afterCue : '';
     if (!state.undoSnapshot) {
       return {
         state: {
@@ -504,6 +516,14 @@ export async function handleUserMessage(state: ChatState, userText: string, cust
       undoSnapshot: null, // single-level undo — no redo, no chained back-ups
       history: [...state.history, userMsg, botMessage("No problem — backing up. " + reask)],
     };
+    if (carryOn) {
+      // the back-up happened silently, then the rest of the message is heard on its own (the customer's own words stay as they typed them)
+      const quiet: ChatState = { ...restored, history: [...state.history] };
+      const again = await handleUserMessage(quiet, carryOn, customerId);
+      const hist = again.state.history.slice();
+      for (let i = hist.length - 1; i >= 0; i--) if (hist[i].role === 'user' && hist[i].text === carryOn) { hist[i] = { ...hist[i], text: trimmed }; break; }
+      return { ...again, state: { ...again.state, history: hist } };
+    }
     return { state: restored, done: null };
   }
 
@@ -519,7 +539,23 @@ export async function handleUserMessage(state: ChatState, userText: string, cust
       history: [...after.history, botMessage(conflictTopic.ask(after.ctx))],
     };
   }
+  after = tagQuestion(after, state.history.length);
   return { ...result, state: { ...after, undoSnapshot: preTurnSnapshot } };
+}
+
+/** The question asked in this turn (the last bot message, if it asks something) is tagged with which question it is, for its helper line on screen. */
+function tagQuestion(s: ChatState, from: number): ChatState {
+  const topic = s.lastBotTopic;
+  if (!topic || s.history.length <= from) return s;
+  for (let i = s.history.length - 1; i >= from; i--) {
+    const m = s.history[i];
+    if (m.role !== 'bot') continue;
+    if (m.topicId || !m.text.includes('?')) return s;
+    const history = s.history.slice();
+    history[i] = { ...m, topicId: topic.id };
+    return { ...s, history };
+  }
+  return s;
 }
 
 async function processMessage(state: ChatState, trimmed: string, customerId?: string): Promise<TurnResult> {
@@ -564,6 +600,27 @@ async function processMessage(state: ChatState, trimmed: string, customerId?: st
     done: null,
   });
   const recap = recapSentence(recentRecognized(state.history));
+
+  // "Wait a minute", "hold on", "one sec": the customer is not answering yet. Say so kindly and keep the question open; that message is set aside
+  // (it is not an answer, and painters never see it).
+  if (state.lastBotTopic && HOLD_RE.test(trimmed)) {
+    return {
+      state: { ...state, history: [...state.history, { role: 'user', text: trimmed, timestamp: Date.now(), setAside: true }, botMessage(`Sure, take your time. ${state.lastBotTopic.ask(state.ctx)}`)] },
+      done: null,
+    };
+  }
+  // The ZIP question answered with only part of a ZIP ("1941": the first digits were missed, or the person started talking before the phone was
+  // listening): that is not a ZIP, a house number or a size. Ask again for all five digits, and never read the digits as anything else.
+  if (state.lastBotTopic?.id === 'location' && !state.ctx.zipCode) {
+    const spoken = spokenDigitsToNumbers(trimmed, 2);
+    const words = trimmed.split(/\s+/).filter(Boolean).length;
+    if (!extractZip(trimmed) && /\b\d{2,4}\b/.test(spoken) && words <= 6 && !/\b(sq|square|feet|foot|ft|bed|bedrooms?|bath|bathrooms?|stor(?:y|ies)|doors?|windows?|rooms?|years?|units?)\b/i.test(trimmed)) {
+      return {
+        state: { ...state, history: [...state.history, { role: 'user', text: trimmed, timestamp: Date.now(), setAside: true }, botMessage("I need all five digits of the ZIP code, like 91941. What's the ZIP code?")] },
+        done: null,
+      };
+    }
+  }
 
   // Cursing or insults: say so once, kindly, and ask the question again; nothing in that message is used. (The conversation is
   // also reviewed as a whole before any price goes out, and the customer's words go to painters with the job.)
@@ -1120,7 +1177,7 @@ async function processMessage(state: ChatState, trimmed: string, customerId?: st
 
   // Corrections ("actually the zip is 98101", "it's closer to 2,400 sq ft", "change my dates to ..."): the extractors only
   // fill empty fields, so without this a later correction would be silently ignored.
-  if (/\b(actually|correction|correct that|oh wait|wait,|sorry,|i meant|make that|change (?:it|that|the|my)|should (?:be|say)|instead|not [\w ]{0,20} but)\b/i.test(trimmed)) {
+  if (CORRECTION_CUE.test(trimmed)) {
     const zipFix = extractZip(trimmed);
     if (zipFix && zipFix !== ctxWithExplicit.zipCode) {
       ctxWithExplicit.zipCode = zipFix;
@@ -1132,6 +1189,22 @@ async function processMessage(state: ChatState, trimmed: string, customerId?: st
     if (sqftFix && sqftFix !== ctxWithExplicit.squareFeet) {
       ctxWithExplicit.squareFeet = sqftFix;
       acknowledgements.push(`updated the size to ${sqftFix.toLocaleString()} sqft`);
+    }
+    // the counts of rooms and floors ("never mind, it's 4 bedrooms", "no, it's two stories")
+    const bedFix = extractBedroomCount(trimmed);
+    if (bedFix && bedFix !== state.ctx.bedroomCount) {
+      ctxWithExplicit.bedroomCount = bedFix;
+      acknowledgements.push(`updated the bedrooms to ${bedFix}`);
+    }
+    const bathFix = extractBathroomCount(trimmed);
+    if (bathFix && bathFix !== state.ctx.bathroomCount) {
+      ctxWithExplicit.bathroomCount = bathFix;
+      acknowledgements.push(`updated the bathrooms to ${bathFix}`);
+    }
+    const storiesFix = extractStories(trimmed);
+    if (storiesFix && state.ctx.stories && storiesFix !== state.ctx.stories) {
+      ctxWithExplicit.stories = storiesFix;
+      acknowledgements.push(`updated the floors to ${storiesFix}`);
     }
     const dateFix = extractTiming(trimmed);
     if (dateFix.startDate && dateFix.startDate !== ctxWithExplicit.startDate) {

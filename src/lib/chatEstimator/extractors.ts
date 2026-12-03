@@ -29,7 +29,8 @@ function parseIntLoose(s: string): number | null {
 }
 
 export function extractZip(text: string): string | null {
-  const m = text.match(/\b(\d{5})(?:-\d{4})?\b/);
+  // ("nine one nine four one" and "9 1 9 4 1" are what a speech engine often returns for a ZIP)
+  const m = spokenDigitsToNumbers(text, 5).match(/\b(\d{5})(?:-\d{4})?\b/);
   return m ? m[1] : null;
 }
 
@@ -516,6 +517,7 @@ export function extractPropertyType(text: string): 'residential' | 'rental' | 'm
 }
 
 import { extractTiming, timelineFromStart, friendlyDate } from './dateParsing';
+import { spokenDigitsToNumbers } from './spokenDigits';
 import { hasScopeLimiter } from './scopeWords';
 
 /** Timeline urgency — rush jobs command a scheduling premium. */

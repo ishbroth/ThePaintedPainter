@@ -1194,3 +1194,12 @@ html.chat-kbd-lock body {
     font-size: 1.25rem;
   }
 }
+
+/* the written-only line under a question: not spoken, there to read while the voice finishes */
+.chat-bubble-note {
+  margin-top: 6px;
+  font-size: 0.82em;
+  line-height: 1.35;
+  font-style: italic;
+  opacity: 0.72;
+}

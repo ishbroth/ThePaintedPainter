@@ -12,6 +12,9 @@ import { STANDARD_ROOMS } from '../src/lib/surfaceAreaEngine.ts';
 import { answeredEarlier, fillFromTranscript } from '../src/lib/chatEstimator/transcriptCheck.ts';
 import { parseClosetKinds } from '../src/lib/chatEstimator/items.ts';
 import { isRealSpeech } from '../src/lib/speechFilter.ts';
+import { promptParts } from '../src/lib/promptParts.ts';
+import { noteFor } from '../src/lib/chatEstimator/promptNotes.ts';
+import { spokenDigitsToNumbers } from '../src/lib/chatEstimator/spokenDigits.ts';
 import { findTopic } from '../src/lib/chatEstimator/topics.ts';
 import { parseArea, parseCount, parseDimensionPair, parseFenceAnswer, parseLinearFeet } from '../src/lib/chatEstimator/details.ts';
 import { botRepeats, collectFriction, detectFriction } from '../src/lib/chatEstimator/selfCheck.ts';
@@ -690,6 +693,53 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
   // listening: a stray sound from the room is not an answer, but short real answers are
   check('voice: room noise ("the", "uh", "hmm") is not taken for speech', !isRealSpeech('the') && !isRealSpeech('uh') && !isRealSpeech('Hmm.') && !isRealSpeech('a the') && !isRealSpeech(''), '');
   check('voice: short real answers still count ("no", "yes", "3", "run it", "two bedrooms")', ['no', 'yes', '3', 'run it', 'two bedrooms', 'about 1800'].every(isRealSpeech), '');
+
+  // out loud only the first idea (the question); the extra sentences stay on screen
+  const cab = promptParts("Gotcha — doors included. Are the kitchen cabinets part of this too? They're a big job on their own, so I'd like to price them in if so.");
+  check('voice: only the question is spoken, the extra sentence is left for the eyes', cab.core === 'Are the kitchen cabinets part of this too?' && /big job/.test(cab.rest), JSON.stringify(cab));
+  const circ = promptParts("Circling back — I don't think I got this one: how many closets are getting painted, and what kind: standard bedroom closets, walk-ins, or small coat closets?");
+  check('voice: a "circling back" lead-in is not spoken', circ.core.startsWith('How many closets are getting painted'), circ.core);
+  const price = promptParts("Based on what you told me, I'm at **$8,418 – $11,388** with **$9,903** as the guaranteed price.\n\nIncluded automatically: light caulking.\n\nPulling up painters in your area now.");
+  check('voice: the price is read, the paragraphs after it are not', /guaranteed price\.$/.test(price.core) && !/caulking/.test(price.core), price.core);
+  const zq = { role: 'bot' as const, text: "Where's this located, what ZIP code?", topicId: 'location' };
+  check('notes: the ZIP question has a written line that is not part of what is spoken', /market rates/i.test(noteFor(zq, makeInitialState().ctx)) && promptParts(zq.text).core === zq.text, noteFor(zq, makeInitialState().ctx));
+  const own = { role: 'bot' as const, text: "Are the kitchen cabinets part of this too? They're a big job on their own.", topicId: 'upsell_cabinets' };
+  check('notes: a question that already has its own extra sentence gets no second one', noteFor(own, makeInitialState().ctx) === '', noteFor(own, makeInitialState().ctx));
+
+  // ZIP codes: a partial one is asked for again; digits said aloud are read; a correction is picked up
+  {
+    let z = makeInitialState();
+    let ln = 'the inside of my house, 3 bedrooms 2 bathrooms, 1600 sq ft, one story';
+    for (let i = 0; i < 40 && z.lastBotTopic?.id !== 'location'; i++) {
+      z = (await handleUserMessage(z, ln)).state;
+      ln = /surfaces/i.test(z.history[z.history.length - 1].text) ? 'walls and ceilings' : 'no';
+    }
+    check('zip: the ZIP question is reached', z.lastBotTopic?.id === 'location', String(z.lastBotTopic?.id));
+    const part = await handleUserMessage(z, '1941');
+    const partLast = part.state.history[part.state.history.length - 1].text;
+    check('zip: only part of a ZIP ("1941") is asked for again, not taken as something else', /five digits/i.test(partLast) && !part.state.ctx.zipCode && part.state.ctx.squareFeet === 1600 && part.state.lastBotTopic?.id === 'location', partLast);
+    const hold = await handleUserMessage(part.state, 'wait a minute');
+    check('hold: "wait a minute" is not an answer, and the question stays open', /take your time/i.test(hold.state.history[hold.state.history.length - 1].text) && hold.state.lastBotTopic?.id === 'location', hold.state.history[hold.state.history.length - 1].text);
+    const said = await handleUserMessage(hold.state, 'nine one nine four one');
+    check('zip: a ZIP said as spoken digits is read', said.state.ctx.zipCode === '91941', String(said.state.ctx.zipCode));
+    check('zip: spoken digits are joined ("9 2 1 0 9" and "nine one nine four one")', spokenDigitsToNumbers('9 2 1 0 9', 5) === '92109' && spokenDigitsToNumbers('zip is nine one nine four one', 5) === 'zip is 91941' && spokenDigitsToNumbers('two bedrooms and one bath', 5) === 'two bedrooms and one bath', '');
+    const fixed = await handleUserMessage(said.state, 'no, the zip code is actually 92109');
+    check('zip: "no, the zip code is actually..." corrects it', fixed.state.ctx.zipCode === '92109', String(fixed.state.ctx.zipCode));
+  }
+  // corrections and additions spoken mid-interview
+  {
+    let c = makeInitialState();
+    c = (await handleUserMessage(c, 'I need the inside of my house painted, 3 bedrooms, 2 bathrooms, 1500 sq ft, two stories')).state;
+    c = (await handleUserMessage(c, 'walls and ceilings')).state;
+    const nm = await handleUserMessage(c, 'never mind, it is 4 bedrooms');
+    check('correction: "never mind, it is 4 bedrooms" changes the bedrooms', nm.state.ctx.bedroomCount === 4, String(nm.state.ctx.bedroomCount));
+    const wn = await handleUserMessage(nm.state, 'wait no, it is 3 bedrooms');
+    check('correction: "wait no, it is 3 bedrooms" changes them back without undoing anything else', wn.state.ctx.bedroomCount === 3 && wn.state.ctx.squareFeet === 1500 && wn.state.ctx.interiorCeilings === 'yes', String(wn.state.ctx.bedroomCount));
+    const meant = await handleUserMessage(wn.state, 'correction, i meant 2500 square feet');
+    check('correction: "correction, i meant 2500 square feet" changes the size', meant.state.ctx.squareFeet === 2500, String(meant.state.ctx.squareFeet));
+    const add = await handleUserMessage(meant.state, 'wait, i forgot to mention, also include the garage door');
+    check('addition: "wait, I forgot to mention, also include the garage door" adds it', add.state.ctx.garageDoor !== 'none', String(add.state.ctx.garageDoor));
+  }
 
   // an insult early on is answered once, kindly, and set aside at that moment: the price at the end is not stopped by it a second time
   const rude3 = await play(['a deck', '600 sq ft', 'screw you', 'on the ground']);

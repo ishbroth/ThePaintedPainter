@@ -16852,6 +16852,53 @@ function friendlyDate(iso2) {
   return d2.getFullYear() > thisYear + 1 || d2.getFullYear() < thisYear ? text + ", " + d2.getFullYear() : text;
 }
 
+// src/lib/chatEstimator/spokenDigits.ts
+init_define_import_meta_env();
+var WORDS = {
+  zero: "0",
+  oh: "0",
+  one: "1",
+  two: "2",
+  three: "3",
+  four: "4",
+  five: "5",
+  six: "6",
+  seven: "7",
+  eight: "8",
+  nine: "9"
+};
+var isDigitToken = (t2) => /^\d$/.test(t2) || t2 in WORDS;
+var digitOf = (t2) => t2 in WORDS ? WORDS[t2] : t2;
+function spokenDigitsToNumbers(text, minRun = 2) {
+  const parts = text.split(/(\s+|-|,)/);
+  const out = [];
+  let i2 = 0;
+  while (i2 < parts.length) {
+    const tok = parts[i2].toLowerCase().replace(/[.!?]+$/, "");
+    if (parts[i2] && isDigitToken(tok)) {
+      let j = i2;
+      const digits = [];
+      while (j < parts.length) {
+        const t2 = parts[j].toLowerCase().replace(/[.!?]+$/, "");
+        if (parts[j] && isDigitToken(t2)) {
+          digits.push(digitOf(t2));
+          j++;
+          if (j < parts.length && /^(\s+|-|,)$/.test(parts[j]) && j + 1 < parts.length && isDigitToken(parts[j + 1].toLowerCase().replace(/[.!?]+$/, ""))) j++;
+          else break;
+        } else break;
+      }
+      if (digits.length >= minRun) {
+        out.push(digits.join(""));
+        i2 = j;
+        continue;
+      }
+    }
+    out.push(parts[i2]);
+    i2++;
+  }
+  return out.join("");
+}
+
 // src/lib/chatEstimator/scopeWords.ts
 init_define_import_meta_env();
 var NOT_A_LIMIT = [
@@ -16932,7 +16979,7 @@ function parseIntLoose(s) {
   return null;
 }
 function extractZip(text) {
-  const m2 = text.match(/\b(\d{5})(?:-\d{4})?\b/);
+  const m2 = spokenDigitsToNumbers(text, 5).match(/\b(\d{5})(?:-\d{4})?\b/);
   return m2 ? m2[1] : null;
 }
 function extractSquareFeet(text) {
@@ -17374,8 +17421,8 @@ function extractInteriorSurfaceDetails(text) {
 }
 function extractCeilingHeight(text, asked = false) {
   const t2 = text.toLowerCase();
-  const WORDS = { nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, eighteen: 18, twenty: 20 };
-  const num2 = (s) => WORDS[s] ?? parseInt(s, 10);
+  const WORDS2 = { nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, eighteen: 18, twenty: 20 };
+  const num2 = (s) => WORDS2[s] ?? parseInt(s, 10);
   const fromFeet = (n) => n >= 16 && n <= 40 ? "vaulted_mixed" : n >= 12 && n < 16 ? "twelve_plus" : n >= 10 && n < 12 ? "ten_plus" : n === 9 ? "nine_foot" : null;
   if (/\b(vaulted|cathedral|double[\s-]height|two[\s-]stor(?:y|ey)\s+(?:foyer|entry|entryway|living room|great room|ceiling)|soaring|loft(?:ed)? ceilings?|beamed vaulted)\b/.test(t2)) return "vaulted_mixed";
   const NUM2 = "(\\d{1,2}|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|eighteen|twenty)";
@@ -19056,10 +19103,10 @@ function extractDetails(text, ctx, askedId) {
         const described = fin.treatment || fin.material || fin.sanding || patch.furnitureTreatment;
         if (described) {
           acks.push("how the pieces are finished");
-          const clean = text.replace(/\s+/g, " ").trim();
-          if (clean.length > 3 && !ctx.additionalDetails.toLowerCase().includes(clean.toLowerCase())) {
+          const clean2 = text.replace(/\s+/g, " ").trim();
+          if (clean2.length > 3 && !ctx.additionalDetails.toLowerCase().includes(clean2.toLowerCase())) {
             const base = patch.additionalDetails ?? ctx.additionalDetails;
-            patch.additionalDetails = `${base ? base + "; " : ""}customer note: ${clean.slice(0, 300)}`;
+            patch.additionalDetails = `${base ? base + "; " : ""}customer note: ${clean2.slice(0, 300)}`;
           }
         }
         break;
@@ -21821,11 +21868,11 @@ function recentRecognized(history, max = 6) {
   for (const m2 of [...history].reverse()) {
     if (m2.role !== "user" || !m2.ackChips) continue;
     for (const chip of [...m2.ackChips].reverse()) {
-      const clean = chip.replace(/^\s+|\s+$/g, "");
-      const key = clean.toLowerCase().replace(/,/g, "");
-      if (!clean || seen.has(key)) continue;
+      const clean2 = chip.replace(/^\s+|\s+$/g, "");
+      const key = clean2.toLowerCase().replace(/,/g, "");
+      if (!clean2 || seen.has(key)) continue;
       seen.add(key);
-      out.push(clean);
+      out.push(clean2);
       if (out.length >= max) return out.reverse();
     }
   }
@@ -25936,6 +25983,8 @@ async function understand(trimmed, state) {
   return { intent, patch: extracted.patch, acknowledgements: extracted.acknowledgements };
 }
 var BACK_UP_RE = /^(back\s*up|go\s*back|undo(?:\s+that)?|previous\s+question)[\s.!?]*$/i;
+var HOLD_RE = /^\s*(?:wait|hold on|hold up|hang on|one (?:sec|second|moment|minute)|just a (?:sec|second|moment|minute)|give me a (?:sec|second|moment|minute)|let me think)(?:\s+(?:a\s+)?(?:sec|second|moment|minute))?\s*[.!]*\s*$/i;
+var CORRECTION_CUE = /\b(actually|correction|correct (?:that|myself)|let me correct|oh wait|wait,|wait,? no|no,? wait|sorry,|i meant|i mean|make that|change (?:it|that|the|my)|should (?:be|say)|instead|not [\w ]{0,20} but|never ?mind|scratch that|forget that|my bad|that'?s (?:wrong|not right|incorrect)|(?:is|it'?s|are) (?:really|actually)|no,?\s+(?:it'?s|its|the [\w ]{1,18}? (?:is|was)))\b/i;
 function snapshotOf(state) {
   return {
     ctx: state.ctx,
@@ -25973,8 +26022,11 @@ async function handleUserMessage(state, userText, customerId) {
       done: null
     };
   }
-  if (BACK_UP_RE.test(trimmed) || retraction?.generic) {
+  const afterCue = retraction?.generic ? trimmed.replace(RETRACT_CUE, " ").replace(/^[\s,.;:!?\-]+|[\s,.;:!?\-]+$/g, "").replace(/\s{2,}/g, " ") : "";
+  const cueCarriesFacts = /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(afterCue);
+  if (BACK_UP_RE.test(trimmed) || retraction?.generic && !cueCarriesFacts) {
     const userMsg = { role: "user", text: trimmed, timestamp: Date.now() };
+    const carryOn = afterCue.split(/\s+/).filter(Boolean).length >= 2 ? afterCue : "";
     if (!state.undoSnapshot) {
       return {
         state: {
@@ -26001,6 +26053,16 @@ async function handleUserMessage(state, userText, customerId) {
       // single-level undo — no redo, no chained back-ups
       history: [...state.history, userMsg, botMessage("No problem \u2014 backing up. " + reask)]
     };
+    if (carryOn) {
+      const quiet = { ...restored, history: [...state.history] };
+      const again = await handleUserMessage(quiet, carryOn, customerId);
+      const hist = again.state.history.slice();
+      for (let i2 = hist.length - 1; i2 >= 0; i2--) if (hist[i2].role === "user" && hist[i2].text === carryOn) {
+        hist[i2] = { ...hist[i2], text: trimmed };
+        break;
+      }
+      return { ...again, state: { ...again.state, history: hist } };
+    }
     return { state: restored, done: null };
   }
   const preTurnSnapshot = snapshotOf(state);
@@ -26014,7 +26076,21 @@ async function handleUserMessage(state, userText, customerId) {
       history: [...after.history, botMessage(conflictTopic.ask(after.ctx))]
     };
   }
+  after = tagQuestion(after, state.history.length);
   return { ...result, state: { ...after, undoSnapshot: preTurnSnapshot } };
+}
+function tagQuestion(s, from) {
+  const topic = s.lastBotTopic;
+  if (!topic || s.history.length <= from) return s;
+  for (let i2 = s.history.length - 1; i2 >= from; i2--) {
+    const m2 = s.history[i2];
+    if (m2.role !== "bot") continue;
+    if (m2.topicId || !m2.text.includes("?")) return s;
+    const history = s.history.slice();
+    history[i2] = { ...m2, topicId: topic.id };
+    return { ...s, history };
+  }
+  return s;
 }
 async function processMessage(state, trimmed, customerId) {
   if ((state.ctx.conflicts?.length ?? 0) > 0 && state.lastBotTopic?.id === "resolve_conflict") state = { ...state, ctx: settleConflicts(state.ctx, trimmed) };
@@ -26044,6 +26120,22 @@ async function processMessage(state, trimmed, customerId) {
     done: null
   });
   const recap = recapSentence(recentRecognized(state.history));
+  if (state.lastBotTopic && HOLD_RE.test(trimmed)) {
+    return {
+      state: { ...state, history: [...state.history, { role: "user", text: trimmed, timestamp: Date.now(), setAside: true }, botMessage(`Sure, take your time. ${state.lastBotTopic.ask(state.ctx)}`)] },
+      done: null
+    };
+  }
+  if (state.lastBotTopic?.id === "location" && !state.ctx.zipCode) {
+    const spoken = spokenDigitsToNumbers(trimmed, 2);
+    const words = trimmed.split(/\s+/).filter(Boolean).length;
+    if (!extractZip(trimmed) && /\b\d{2,4}\b/.test(spoken) && words <= 6 && !/\b(sq|square|feet|foot|ft|bed|bedrooms?|bath|bathrooms?|stor(?:y|ies)|doors?|windows?|rooms?|years?|units?)\b/i.test(trimmed)) {
+      return {
+        state: { ...state, history: [...state.history, { role: "user", text: trimmed, timestamp: Date.now(), setAside: true }, botMessage("I need all five digits of the ZIP code, like 91941. What's the ZIP code?")] },
+        done: null
+      };
+    }
+  }
   {
     const heat = profanityScan(trimmed);
     if (heat.strong > 0 || heat.insult) {
@@ -26534,7 +26626,7 @@ ${trimmed}`.trim();
       ctxWithExplicit.zipFromHistory = false;
     }
   }
-  if (/\b(actually|correction|correct that|oh wait|wait,|sorry,|i meant|make that|change (?:it|that|the|my)|should (?:be|say)|instead|not [\w ]{0,20} but)\b/i.test(trimmed)) {
+  if (CORRECTION_CUE.test(trimmed)) {
     const zipFix = extractZip(trimmed);
     if (zipFix && zipFix !== ctxWithExplicit.zipCode) {
       ctxWithExplicit.zipCode = zipFix;
@@ -26546,6 +26638,21 @@ ${trimmed}`.trim();
     if (sqftFix && sqftFix !== ctxWithExplicit.squareFeet) {
       ctxWithExplicit.squareFeet = sqftFix;
       acknowledgements.push(`updated the size to ${sqftFix.toLocaleString()} sqft`);
+    }
+    const bedFix = extractBedroomCount(trimmed);
+    if (bedFix && bedFix !== state.ctx.bedroomCount) {
+      ctxWithExplicit.bedroomCount = bedFix;
+      acknowledgements.push(`updated the bedrooms to ${bedFix}`);
+    }
+    const bathFix = extractBathroomCount(trimmed);
+    if (bathFix && bathFix !== state.ctx.bathroomCount) {
+      ctxWithExplicit.bathroomCount = bathFix;
+      acknowledgements.push(`updated the bathrooms to ${bathFix}`);
+    }
+    const storiesFix = extractStories(trimmed);
+    if (storiesFix && state.ctx.stories && storiesFix !== state.ctx.stories) {
+      ctxWithExplicit.stories = storiesFix;
+      acknowledgements.push(`updated the floors to ${storiesFix}`);
     }
     const dateFix = extractTiming(trimmed);
     if (dateFix.startDate && dateFix.startDate !== ctxWithExplicit.startDate) {
@@ -27173,84 +27280,13 @@ function isRealSpeech(text) {
   return words.some((w2) => !FILLER.has(w2));
 }
 
-// src/lib/priceEditing.ts
+// src/lib/promptParts.ts
 init_define_import_meta_env();
-var COLOR = [{ value: "same", label: "Same color" }, { value: "different", label: "New color" }, { value: "dramatic", label: "Dark to light (or the reverse)" }];
-function fieldsForKey(key) {
-  if (key.startsWith("cabinets:")) {
-    return [
-      { field: "cabinetDoorCount", label: "Doors and drawer fronts", kind: "number", min: 2, max: 150 },
-      { field: "cabinetFinish", label: "Current finish", kind: "select", options: [{ value: "painted", label: "Already painted" }, { value: "primed", label: "Pre-primed" }, { value: "bare_wood", label: "Bare wood" }, { value: "stained", label: "Stained or varnished wood" }, { value: "laminate", label: "Laminate / thermofoil" }] },
-      { field: "cabinetScope", label: "Painted", kind: "select", options: [{ value: "fronts_only", label: "Outside only" }, { value: "inside_too", label: "Inside and out" }] }
-    ];
-  }
-  switch (key) {
-    case "walls":
-      return [{ field: "interiorColorChange", label: "Color", kind: "select", options: COLOR }];
-    case "ceilings":
-      return [{ field: "ceilingType", label: "Ceiling type", kind: "select", options: [{ value: "flat", label: "Flat" }, { value: "popcorn", label: "Popcorn / textured" }, { value: "vaulted", label: "Vaulted" }] }];
-    case "trim":
-      return [{ field: "trimLinearFeet", label: "Linear feet of trim", kind: "number", min: 10, max: 2e4 }, { field: "trimFinish", label: "Current finish", kind: "select", options: [{ value: "painted", label: "Already painted" }, { value: "primed", label: "Pre-primed" }, { value: "bare_wood", label: "Bare wood" }, { value: "stained", label: "Stained or varnished wood" }] }];
-    case "doors":
-      return [{ field: "doorCount", label: "Number of doors", kind: "number", min: 1, max: 60 }, { field: "doorFinish", label: "Current finish", kind: "select", options: [{ value: "painted", label: "Already painted" }, { value: "primed", label: "Pre-primed" }, { value: "bare_wood", label: "Bare wood" }, { value: "stained", label: "Stained or varnished wood" }] }];
-    case "crown":
-      return [{ field: "crownLinearFeet", label: "Linear feet of crown moulding", kind: "number", min: 5, max: 5e3 }];
-    case "chair_rail":
-      return [{ field: "chairRailLinearFeet", label: "Linear feet of chair rail", kind: "number", min: 5, max: 5e3 }];
-    case "wainscoting":
-      return [{ field: "wainscotSqft", label: "Wainscoting area (sq ft)", kind: "number", min: 10, max: 5e3 }];
-    case "interior_shutters":
-      return [{ field: "interiorShutterCount", label: "Number of shutters", kind: "number", min: 1, max: 60 }];
-    case "furniture":
-      return [{ field: "chairCount", label: "Number of chairs", kind: "number", min: 1, max: 60 }];
-    case "overhangs":
-      return [{ field: "overhangSqft", label: "Overhang or patio cover (sq ft)", kind: "number", min: 20, max: 3e3 }];
-    case "windows":
-      return [{ field: "windowCount", label: "Number of windows", kind: "number", min: 1, max: 80 }];
-    case "closets":
-      return [{ field: "closetCount", label: "Number of closets", kind: "number", min: 1, max: 30 }];
-    case "stairs":
-      return [{ field: "stairRailFeet", label: "Feet of railing", kind: "number", min: 4, max: 500 }];
-    case "ext_body":
-      return [
-        { field: "sidingType", label: "Siding", kind: "select", options: [
-          { value: "stucco", label: "Stucco" },
-          { value: "wood", label: "Wood" },
-          { value: "vinyl", label: "Vinyl" },
-          { value: "hardie", label: "Fiber cement (Hardie)" },
-          { value: "brick", label: "Brick" },
-          { value: "stone", label: "Stone" },
-          { value: "aluminum", label: "Aluminum" },
-          { value: "mixed", label: "A mix" }
-        ] },
-        { field: "stories", label: "Stories", kind: "select", numeric: true, options: [{ value: "1", label: "1" }, { value: "2", label: "2" }, { value: "3", label: "3" }] },
-        { field: "exteriorColorChange", label: "Color", kind: "select", options: [{ value: "same", label: "Same color" }, { value: "different", label: "New color" }] }
-      ];
-    case "ext_shutters":
-      return [{ field: "exteriorShutterCount", label: "Number of shutters", kind: "number", min: 1, max: 60 }];
-    case "ext_windows":
-      return [{ field: "exteriorWindowCount", label: "Windows with trim", kind: "number", min: 1, max: 80 }];
-    case "deck":
-      return [{ field: "deckSqft", label: "Deck size (sq ft)", kind: "number", min: 20, max: 5e3 }];
-    case "fence":
-      return [{ field: "fenceLinearFeet", label: "Feet of fence", kind: "number", min: 10, max: 3e3 }, { field: "fenceHeightFt", label: "Height of the fence (ft)", kind: "number", min: 2, max: 12 }];
-    case "railings":
-      return [{ field: "stairRailFeet", label: "Feet of railing", kind: "number", min: 4, max: 500 }];
-    case "balconies":
-      return [{ field: "balconyCount", label: "Number of balconies", kind: "number", min: 1, max: 20 }];
-    case "popcorn_removal":
-      return [{ field: "popcornCeilingSqft", label: "Ceiling area (sq ft)", kind: "number", min: 50, max: 3e4 }];
-    case "wallpaper_removal":
-      return [{ field: "wallpaperRooms", label: "Rooms with wallpaper", kind: "number", min: 1, max: 30 }];
-    case "power_washing":
-      return [{ field: "pressureWashSqft", label: "Area to wash (sq ft)", kind: "number", min: 50, max: 5e4 }];
-    default:
-      return [];
-  }
-}
 
 // src/lib/promptHints.ts
 init_define_import_meta_env();
+var QUESTION_STEM = /\b(are|is|do|does|did|will|would|what|which|how|where|when|who|can|could|any|about)\b/i;
+var LIST_SEPARATORS = /,|\bor\b/gi;
 var GENERIC_PROMPT = "Type or talk here.";
 var TOPIC_PROMPTS = {
   project_type: "Inside, outside, or both?",
@@ -27363,6 +27399,205 @@ function composerPrompt(botText, topicId) {
     return /occupied|furnished|empty|vacant/i.test(q) ? "When, and is it occupied or empty?" : "When would you like it done?";
   }
   return topicId && TOPIC_PROMPTS[topicId] || GENERIC_PROMPT;
+}
+function listLike(s) {
+  return (s.match(LIST_SEPARATORS) ?? []).length >= 2;
+}
+function clean(s) {
+  return s.replace(/\s{2,}/g, " ").trim();
+}
+function splitPrompt(text) {
+  let spoken = text;
+  const hints = [];
+  spoken = spoken.replace(/\(([^)]{8,})\)/g, (_m, inner) => {
+    hints.push(inner);
+    return "";
+  });
+  const tail = spoken.match(/^(.*\?)\s+([A-Z][^?.!]*\?)$/s);
+  if (tail && listLike(tail[2])) {
+    spoken = tail[1];
+    hints.push(tail[2].replace(/\?$/, ""));
+  } else {
+    const dash = spoken.match(/^(.*?[.!?]\s+)?([^.!?]*?)\s[—–]\s([^.!?—–]*\?)$/s);
+    if (dash && QUESTION_STEM.test(dash[2]) && dash[2].length >= 15 && listLike(dash[3])) {
+      spoken = `${dash[1] ?? ""}${dash[2]}?`;
+      hints.push(dash[3].replace(/\?$/, ""));
+    }
+  }
+  return { spoken: clean(spoken), hint: clean(hints.join(" \xB7 ")) };
+}
+
+// src/lib/promptParts.ts
+function sentencesOf(text) {
+  const out = [];
+  const re = /[.!?]+["')\]]*\s+(?=[A-Z"'(\[])/g;
+  let last = 0;
+  let m2;
+  while ((m2 = re.exec(text)) !== null) {
+    out.push(text.slice(last, m2.index + m2[0].length).trim());
+    last = m2.index + m2[0].length;
+  }
+  const tail = text.slice(last).trim();
+  if (tail) out.push(tail);
+  return out;
+}
+var RE_ASK_LEAD = /^((?:[^:?]*?)\b(?:circling back|didn'?t (?:quite )?catch|may have missed|missed it|get this right|got this one|one more thing)[^:?]*):\s+(.+)$/i;
+var tidy = (s) => s.replace(/\s+([?,.!;:])/g, "$1").replace(/\s{2,}/g, " ").trim();
+function promptParts(text) {
+  const cleaned = text.replace(/\[\[photos?[:|][^\]]*\]\]/g, " ").replace(/[ \t]{2,}/g, " ").trim();
+  if (!cleaned.includes("?")) {
+    const paragraphs = cleaned.split(/\n\s*\n/).map((p2) => p2.trim()).filter(Boolean);
+    const first = paragraphs[0] ?? cleaned;
+    const sentences2 = sentencesOf(first);
+    if (sentences2.length > 2) {
+      const instruction = sentences2.slice(1).find((s) => /\b(?:just )?say\b.*\brun it\b/i.test(s));
+      const core2 = [sentences2[0], instruction].filter(Boolean).join(" ");
+      return { core: tidy(core2), rest: tidy(sentences2.filter((s) => !core2.includes(s)).concat(paragraphs.slice(1)).join(" ")) };
+    }
+    return { core: tidy(first), rest: tidy(paragraphs.slice(1).join(" ")) };
+  }
+  const base = splitPrompt(cleaned).spoken;
+  const sentences = sentencesOf(base);
+  const at = sentences.findIndex((s) => s.includes("?"));
+  if (at < 0) return { core: tidy(base), rest: "" };
+  let core = sentences[at];
+  const lead = core.match(RE_ASK_LEAD);
+  if (lead && lead[2].includes("?")) core = lead[2].charAt(0).toUpperCase() + lead[2].slice(1);
+  return { core: tidy(core), rest: tidy(sentences.slice(at + 1).join(" ")) };
+}
+
+// src/lib/chatEstimator/promptNotes.ts
+init_define_import_meta_env();
+var NOTES = {
+  project_type: "Inside and outside jobs are priced very differently, so this sets the path for everything after it.",
+  house_size: "Size is the biggest part of the price, and a rough number is fine.",
+  bathroom_count: "Each bathroom is priced as its own room, so this gets the price closer.",
+  interior_stories: "A second floor means a stairwell and taller walls, which affects the price.",
+  surfaces: "Some people only want the walls freshened and others want the whole package. Either is fine, and you can change it as we go.",
+  room_assumption: "This is only the usual mix of rooms for a place this size. Tell me what is different.",
+  ceiling_height: "Taller ceilings take more time and equipment, so the height changes the price.",
+  ceiling_height_tall: "Taller ceilings take more time and equipment, so the height changes the price for those rooms.",
+  ceiling_type: "Smooth ceilings are the quickest; textured and popcorn ceilings take more time.",
+  trim_door_finish: "Whether the trim and doors are painted already changes the prep, and the price.",
+  door_count: "Each door is priced on its own, so a rough count gets the price close.",
+  closets_included: "Closets are priced one at a time, so it helps to know if they are in.",
+  closet_count: "Different closet sizes mean very different amounts of painting, so a rough count of each kind is perfect.",
+  upsell_ceilings: "Ceilings are quick to add while the crew is already there.",
+  upsell_trim: "Baseboards painted along with the walls give a cleaner, finished look.",
+  upsell_doors: "Doing the doors at the same time keeps the whole space consistent.",
+  upsell_cabinets: "Cabinets are their own line in the price, so it helps to know now.",
+  color_change: "A different color usually takes an extra coat, which is why I ask.",
+  condition: "Nail holes and scuffs are normal. This is about bigger repairs that need doing first.",
+  paint_brand: "If you have no preference, your painter will choose a good paint for each surface.",
+  ext_size: "The size of the house (the living space, not the lot) tells me how much there is to paint.",
+  ext_condition: "Peeling or fading paint needs extra prep, which affects the price.",
+  ext_color: "A new color usually needs an extra coat.",
+  siding: "The material of the outside walls changes the prep and the paint.",
+  stories: "Each extra story adds ladder and scaffold time.",
+  location: "This helps me use the market rates for painters in your area.",
+  timeline_and_access: "Timing helps me flag rush jobs, and knowing if the place is lived in helps plan the protection.",
+  upsell_special_trim: "Crown, chair rail and wainscoting add their own cutting-in time, so they're priced separately.",
+  trim_scope: "Baseboards alone are one price; door frames, closet shelving and built-ins each add their own work.",
+  popcorn_extent: "Removing popcorn texture is real labor with its own cost, separate from painting.",
+  property_ownership: "Rentals usually don't need a showroom-perfect finish, which can bring the price down a bit.",
+  commercial_access: "After-hours work usually costs a little more, but it keeps your business running.",
+  ext_style: "Homes with a lot of detail take more time to cut in than a plain, modern house.",
+  resolve_conflict: "",
+  wrapup: "Anything extra here helps the painters give you the right price.",
+  photos: "Photos help painters respond faster. They are optional."
+};
+function firstSentence(text) {
+  const clean2 = text.replace(/\s+/g, " ").trim();
+  const m2 = clean2.match(/^.*?[.!?](?=\s|$)/);
+  const sentence = (m2 ? m2[0] : clean2).trim();
+  return sentence.length > 190 ? "" : sentence;
+}
+function noteFor(message, ctx) {
+  if (message.role !== "bot" || !message.topicId || !message.text.includes("?")) return "";
+  if (promptParts(message.text).rest) return "";
+  if (message.topicId in NOTES) return NOTES[message.topicId];
+  try {
+    const topic = findTopic(message.topicId);
+    return topic ? firstSentence(topic.clarify(ctx)) : "";
+  } catch {
+    return "";
+  }
+}
+
+// src/lib/priceEditing.ts
+init_define_import_meta_env();
+var COLOR = [{ value: "same", label: "Same color" }, { value: "different", label: "New color" }, { value: "dramatic", label: "Dark to light (or the reverse)" }];
+function fieldsForKey(key) {
+  if (key.startsWith("cabinets:")) {
+    return [
+      { field: "cabinetDoorCount", label: "Doors and drawer fronts", kind: "number", min: 2, max: 150 },
+      { field: "cabinetFinish", label: "Current finish", kind: "select", options: [{ value: "painted", label: "Already painted" }, { value: "primed", label: "Pre-primed" }, { value: "bare_wood", label: "Bare wood" }, { value: "stained", label: "Stained or varnished wood" }, { value: "laminate", label: "Laminate / thermofoil" }] },
+      { field: "cabinetScope", label: "Painted", kind: "select", options: [{ value: "fronts_only", label: "Outside only" }, { value: "inside_too", label: "Inside and out" }] }
+    ];
+  }
+  switch (key) {
+    case "walls":
+      return [{ field: "interiorColorChange", label: "Color", kind: "select", options: COLOR }];
+    case "ceilings":
+      return [{ field: "ceilingType", label: "Ceiling type", kind: "select", options: [{ value: "flat", label: "Flat" }, { value: "popcorn", label: "Popcorn / textured" }, { value: "vaulted", label: "Vaulted" }] }];
+    case "trim":
+      return [{ field: "trimLinearFeet", label: "Linear feet of trim", kind: "number", min: 10, max: 2e4 }, { field: "trimFinish", label: "Current finish", kind: "select", options: [{ value: "painted", label: "Already painted" }, { value: "primed", label: "Pre-primed" }, { value: "bare_wood", label: "Bare wood" }, { value: "stained", label: "Stained or varnished wood" }] }];
+    case "doors":
+      return [{ field: "doorCount", label: "Number of doors", kind: "number", min: 1, max: 60 }, { field: "doorFinish", label: "Current finish", kind: "select", options: [{ value: "painted", label: "Already painted" }, { value: "primed", label: "Pre-primed" }, { value: "bare_wood", label: "Bare wood" }, { value: "stained", label: "Stained or varnished wood" }] }];
+    case "crown":
+      return [{ field: "crownLinearFeet", label: "Linear feet of crown moulding", kind: "number", min: 5, max: 5e3 }];
+    case "chair_rail":
+      return [{ field: "chairRailLinearFeet", label: "Linear feet of chair rail", kind: "number", min: 5, max: 5e3 }];
+    case "wainscoting":
+      return [{ field: "wainscotSqft", label: "Wainscoting area (sq ft)", kind: "number", min: 10, max: 5e3 }];
+    case "interior_shutters":
+      return [{ field: "interiorShutterCount", label: "Number of shutters", kind: "number", min: 1, max: 60 }];
+    case "furniture":
+      return [{ field: "chairCount", label: "Number of chairs", kind: "number", min: 1, max: 60 }];
+    case "overhangs":
+      return [{ field: "overhangSqft", label: "Overhang or patio cover (sq ft)", kind: "number", min: 20, max: 3e3 }];
+    case "windows":
+      return [{ field: "windowCount", label: "Number of windows", kind: "number", min: 1, max: 80 }];
+    case "closets":
+      return [{ field: "closetCount", label: "Number of closets", kind: "number", min: 1, max: 30 }];
+    case "stairs":
+      return [{ field: "stairRailFeet", label: "Feet of railing", kind: "number", min: 4, max: 500 }];
+    case "ext_body":
+      return [
+        { field: "sidingType", label: "Siding", kind: "select", options: [
+          { value: "stucco", label: "Stucco" },
+          { value: "wood", label: "Wood" },
+          { value: "vinyl", label: "Vinyl" },
+          { value: "hardie", label: "Fiber cement (Hardie)" },
+          { value: "brick", label: "Brick" },
+          { value: "stone", label: "Stone" },
+          { value: "aluminum", label: "Aluminum" },
+          { value: "mixed", label: "A mix" }
+        ] },
+        { field: "stories", label: "Stories", kind: "select", numeric: true, options: [{ value: "1", label: "1" }, { value: "2", label: "2" }, { value: "3", label: "3" }] },
+        { field: "exteriorColorChange", label: "Color", kind: "select", options: [{ value: "same", label: "Same color" }, { value: "different", label: "New color" }] }
+      ];
+    case "ext_shutters":
+      return [{ field: "exteriorShutterCount", label: "Number of shutters", kind: "number", min: 1, max: 60 }];
+    case "ext_windows":
+      return [{ field: "exteriorWindowCount", label: "Windows with trim", kind: "number", min: 1, max: 80 }];
+    case "deck":
+      return [{ field: "deckSqft", label: "Deck size (sq ft)", kind: "number", min: 20, max: 5e3 }];
+    case "fence":
+      return [{ field: "fenceLinearFeet", label: "Feet of fence", kind: "number", min: 10, max: 3e3 }, { field: "fenceHeightFt", label: "Height of the fence (ft)", kind: "number", min: 2, max: 12 }];
+    case "railings":
+      return [{ field: "stairRailFeet", label: "Feet of railing", kind: "number", min: 4, max: 500 }];
+    case "balconies":
+      return [{ field: "balconyCount", label: "Number of balconies", kind: "number", min: 1, max: 20 }];
+    case "popcorn_removal":
+      return [{ field: "popcornCeilingSqft", label: "Ceiling area (sq ft)", kind: "number", min: 50, max: 3e4 }];
+    case "wallpaper_removal":
+      return [{ field: "wallpaperRooms", label: "Rooms with wallpaper", kind: "number", min: 1, max: 30 }];
+    case "power_washing":
+      return [{ field: "pressureWashSqft", label: "Area to wash (sq ft)", kind: "number", min: 50, max: 5e4 }];
+    default:
+      return [];
+  }
 }
 
 // scripts/estimatorConversations.ts
@@ -27919,6 +28154,48 @@ async function dismissAt(setup, topicWords, dismissal = "doesnt matter just want
   check("review: after the rude message is set aside, the price still comes", !!rude2.state.finalEstimate, rude2.last);
   check('voice: room noise ("the", "uh", "hmm") is not taken for speech', !isRealSpeech("the") && !isRealSpeech("uh") && !isRealSpeech("Hmm.") && !isRealSpeech("a the") && !isRealSpeech(""), "");
   check('voice: short real answers still count ("no", "yes", "3", "run it", "two bedrooms")', ["no", "yes", "3", "run it", "two bedrooms", "about 1800"].every(isRealSpeech), "");
+  const cab = promptParts("Gotcha \u2014 doors included. Are the kitchen cabinets part of this too? They're a big job on their own, so I'd like to price them in if so.");
+  check("voice: only the question is spoken, the extra sentence is left for the eyes", cab.core === "Are the kitchen cabinets part of this too?" && /big job/.test(cab.rest), JSON.stringify(cab));
+  const circ = promptParts("Circling back \u2014 I don't think I got this one: how many closets are getting painted, and what kind: standard bedroom closets, walk-ins, or small coat closets?");
+  check('voice: a "circling back" lead-in is not spoken', circ.core.startsWith("How many closets are getting painted"), circ.core);
+  const price = promptParts("Based on what you told me, I'm at **$8,418 \u2013 $11,388** with **$9,903** as the guaranteed price.\n\nIncluded automatically: light caulking.\n\nPulling up painters in your area now.");
+  check("voice: the price is read, the paragraphs after it are not", /guaranteed price\.$/.test(price.core) && !/caulking/.test(price.core), price.core);
+  const zq = { role: "bot", text: "Where's this located, what ZIP code?", topicId: "location" };
+  check("notes: the ZIP question has a written line that is not part of what is spoken", /market rates/i.test(noteFor(zq, makeInitialState().ctx)) && promptParts(zq.text).core === zq.text, noteFor(zq, makeInitialState().ctx));
+  const own = { role: "bot", text: "Are the kitchen cabinets part of this too? They're a big job on their own.", topicId: "upsell_cabinets" };
+  check("notes: a question that already has its own extra sentence gets no second one", noteFor(own, makeInitialState().ctx) === "", noteFor(own, makeInitialState().ctx));
+  {
+    let z = makeInitialState();
+    let ln = "the inside of my house, 3 bedrooms 2 bathrooms, 1600 sq ft, one story";
+    for (let i2 = 0; i2 < 40 && z.lastBotTopic?.id !== "location"; i2++) {
+      z = (await handleUserMessage(z, ln)).state;
+      ln = /surfaces/i.test(z.history[z.history.length - 1].text) ? "walls and ceilings" : "no";
+    }
+    check("zip: the ZIP question is reached", z.lastBotTopic?.id === "location", String(z.lastBotTopic?.id));
+    const part = await handleUserMessage(z, "1941");
+    const partLast = part.state.history[part.state.history.length - 1].text;
+    check('zip: only part of a ZIP ("1941") is asked for again, not taken as something else', /five digits/i.test(partLast) && !part.state.ctx.zipCode && part.state.ctx.squareFeet === 1600 && part.state.lastBotTopic?.id === "location", partLast);
+    const hold = await handleUserMessage(part.state, "wait a minute");
+    check('hold: "wait a minute" is not an answer, and the question stays open', /take your time/i.test(hold.state.history[hold.state.history.length - 1].text) && hold.state.lastBotTopic?.id === "location", hold.state.history[hold.state.history.length - 1].text);
+    const said = await handleUserMessage(hold.state, "nine one nine four one");
+    check("zip: a ZIP said as spoken digits is read", said.state.ctx.zipCode === "91941", String(said.state.ctx.zipCode));
+    check('zip: spoken digits are joined ("9 2 1 0 9" and "nine one nine four one")', spokenDigitsToNumbers("9 2 1 0 9", 5) === "92109" && spokenDigitsToNumbers("zip is nine one nine four one", 5) === "zip is 91941" && spokenDigitsToNumbers("two bedrooms and one bath", 5) === "two bedrooms and one bath", "");
+    const fixed = await handleUserMessage(said.state, "no, the zip code is actually 92109");
+    check('zip: "no, the zip code is actually..." corrects it', fixed.state.ctx.zipCode === "92109", String(fixed.state.ctx.zipCode));
+  }
+  {
+    let c2 = makeInitialState();
+    c2 = (await handleUserMessage(c2, "I need the inside of my house painted, 3 bedrooms, 2 bathrooms, 1500 sq ft, two stories")).state;
+    c2 = (await handleUserMessage(c2, "walls and ceilings")).state;
+    const nm = await handleUserMessage(c2, "never mind, it is 4 bedrooms");
+    check('correction: "never mind, it is 4 bedrooms" changes the bedrooms', nm.state.ctx.bedroomCount === 4, String(nm.state.ctx.bedroomCount));
+    const wn = await handleUserMessage(nm.state, "wait no, it is 3 bedrooms");
+    check('correction: "wait no, it is 3 bedrooms" changes them back without undoing anything else', wn.state.ctx.bedroomCount === 3 && wn.state.ctx.squareFeet === 1500 && wn.state.ctx.interiorCeilings === "yes", String(wn.state.ctx.bedroomCount));
+    const meant = await handleUserMessage(wn.state, "correction, i meant 2500 square feet");
+    check('correction: "correction, i meant 2500 square feet" changes the size', meant.state.ctx.squareFeet === 2500, String(meant.state.ctx.squareFeet));
+    const add = await handleUserMessage(meant.state, "wait, i forgot to mention, also include the garage door");
+    check('addition: "wait, I forgot to mention, also include the garage door" adds it', add.state.ctx.garageDoor !== "none", String(add.state.ctx.garageDoor));
+  }
   const rude3 = await play(["a deck", "600 sq ft", "screw you", "on the ground"]);
   check("review: an insult is answered once and set aside right away", /keep this friendly/i.test(rude3.turns[2]) && rude3.state.history.some((m2) => m2.role === "user" && m2.text === "screw you" && m2.setAside), rude3.turns[2]);
   const rude4 = await play(["no", "faded but solid", "wood", "bare gray wood", "paint", "painters choice", "91941", "in 3 weeks", "no", "run it"], [], rude3.state);
