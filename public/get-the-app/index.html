@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Get the app | The Painted Painter</title>
+  <meta name="description" content="Get The Painted Painter app on your iPhone or Android phone." />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #1f2937; line-height: 1.55; margin: 0; background: #fbf6ee; }
+    main { max-width: 560px; margin: 0 auto; padding: 28px 20px 60px; }
+    .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+    .brand img { width: 64px; height: 64px; border-radius: 15px; box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+    .brand b { font-size: 1.25rem; letter-spacing: .04em; }
+    h1 { font-size: 1.6rem; margin: 6px 0 4px; }
+    h2 { font-size: 1.1rem; margin: 0 0 8px; }
+    .card { background: #fff; border: 1px solid #ead9c2; border-radius: 14px; padding: 18px; margin: 16px 0; }
+    .btn { display: inline-block; padding: 14px 22px; border-radius: 12px; background: #0f8ad8; color: #fff; font-weight: 700; text-decoration: none; margin: 6px 0; }
+    .btn.alt { background: #fff; color: #0f8ad8; border: 2px solid #0f8ad8; }
+    .muted { color: #6b7280; font-size: .92rem; }
+    ol { padding-left: 20px; margin: 8px 0; }
+    li { margin: 8px 0; }
+    .hide { display: none; }
+    a { color: #1d4ed8; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand"><img src="/apple-touch-icon.png" alt="" /><b>THE PAINTED PAINTER</b></div>
+    <h1>Get the app</h1>
+    <p class="muted">Pick your price, pick your painter, and run your jobs from your phone.</p>
+
+    <section id="ios" class="card hide">
+      <h2>iPhone</h2>
+      <div id="ios-live" class="hide">
+        <p>The app is on the App Store.</p>
+        <a class="btn" id="ios-link" href="#">Download on the App Store</a>
+      </div>
+      <div id="ios-soon">
+        <p><b>Coming soon to the App Store.</b> We're finishing Apple's review now. Until then, everything works in your phone's browser at <a href="https://thepaintedpainter.com">thepaintedpainter.com</a>.</p>
+        <a class="btn alt" href="/painter-signup">Create your painter profile</a>
+      </div>
+    </section>
+
+    <section id="android" class="card hide">
+      <h2>Android (early access)</h2>
+      <p>We're testing the Android app with a small group of painters before it opens to everyone. It takes about two minutes, and you'll need the Google account you use on your phone.</p>
+      <ol>
+        <li id="step-join-group" class="hide">Join the testers group: <a id="group-link" href="#">join here</a>.</li>
+        <li id="step-email">Email us the Google account address you use on your phone, so we can add you: <a id="mail-link" href="#">send it here</a>. We'll reply when you're in.</li>
+        <li>Open the test invitation and tap <b>Become a tester</b>: <a id="optin-link" href="#">open the invitation</a>.</li>
+        <li>Then install the app: <a id="store-link" href="#">open Google Play</a>.</li>
+      </ol>
+      <p class="muted">Use the same Google account in every step. If the install button doesn't appear right away, give it a few minutes after you join.</p>
+    </section>
+
+    <section id="desktop" class="card hide">
+      <p>Open this page on your phone to get the app. You can also use everything right here at <a href="https://thepaintedpainter.com">thepaintedpainter.com</a>.</p>
+    </section>
+
+    <p class="muted"><a href="/privacy">Privacy</a> · <a href="/terms/">Terms</a></p>
+  </main>
+  <script>
+    (function () {
+      var ua = navigator.userAgent || '';
+      var isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+      var isAndroid = /Android/i.test(ua);
+      var $ = function (id) { return document.getElementById(id); };
+      var show = function (id) { $(id).classList.remove('hide'); };
+      var links = { appStoreUrl: '', playOptInUrl: 'https://play.google.com/apps/testing/com.paintedpainter.app', playStoreUrl: 'https://play.google.com/store/apps/details?id=com.paintedpainter.app', testersGroupUrl: '', contactEmail: 'contact@thepaintedpainter.com' };
+      function render() {
+        if (links.appStoreUrl) { $('ios-live').classList.remove('hide'); $('ios-soon').classList.add('hide'); $('ios-link').href = links.appStoreUrl; }
+        if (links.testersGroupUrl) { show('step-join-group'); $('group-link').href = links.testersGroupUrl; $('step-email').classList.add('hide'); }
+        $('mail-link').href = 'mailto:' + links.contactEmail + '?subject=' + encodeURIComponent('Add me to the Android test') + '&body=' + encodeURIComponent('My Google account email on my phone: ');
+        $('optin-link').href = links.playOptInUrl;
+        $('store-link').href = links.playStoreUrl;
+        if (isIOS) show('ios'); else if (isAndroid) show('android'); else { show('desktop'); show('ios'); show('android'); }
+      }
+      fetch('/app-links.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : {}; }).then(function (j) { for (var k in j) if (k.charAt(0) !== '_' && j[k]) links[k] = j[k]; }).catch(function () {}).then(render);
+    })();
+  </script>
+</body>
+</html>

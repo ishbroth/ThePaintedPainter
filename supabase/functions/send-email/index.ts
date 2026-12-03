@@ -576,6 +576,8 @@ ${body}
     <li>Be licensed and insured, show up on the dates you agree, and keep the customer posted.</li>
     <li>When the job is done, the customer reports back. Painters whose jobs are reported as satisfactory, at the agreed price, get more jobs sent to them.</li>
   </ul>
+  <p style="margin:24px 0 6px;font-weight:700;">Get the app</p>
+  <p style="margin:0;">Run your jobs from your phone. <a href="https://thepaintedpainter.com/get-the-app/" style="color:#2563eb;">Get The Painted Painter app</a> for iPhone, or join the Android early-access test.</p>
 </td></tr>
 <tr><td align="center" style="padding:20px 8px;font-family:${FONT};font-size:12px;line-height:1.6;color:#6b7280;">
   This is a one-time invitation for this one job (the price a customer just accepted near ZIP ${escapeHtml(data.zipCode)}). You're receiving it because your company is listed publicly as a painting contractor in that area. This message is a solicitation from The Painted Painter.<br />
