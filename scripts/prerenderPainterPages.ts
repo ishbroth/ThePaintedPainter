@@ -31,12 +31,52 @@ const STATIC_URLS: Array<{ path: string; changefreq: string; priority: string }>
   { path: '/about', changefreq: 'monthly', priority: '0.8' },
   { path: '/contact', changefreq: 'monthly', priority: '0.9' },
   { path: '/painters-map', changefreq: 'daily', priority: '0.9' },
-  { path: '/support', changefreq: 'monthly', priority: '0.6' },
-  { path: '/painter-signup', changefreq: 'monthly', priority: '0.7' },
+  { path: '/support/', changefreq: 'monthly', priority: '0.6' },
+  { path: '/painter-signup/', changefreq: 'monthly', priority: '0.7' },
+  { path: '/get-your-price/', changefreq: 'monthly', priority: '0.6' },
+  { path: '/auth/sign-in/', changefreq: 'monthly', priority: '0.6' },
   { path: '/gallery', changefreq: 'weekly', priority: '0.5' },
   { path: '/auth/customer-sign-in', changefreq: 'monthly', priority: '0.6' },
   { path: '/auth/customer-sign-up', changefreq: 'monthly', priority: '0.6' },
 ]
+
+// The app's own pages, written out as real files (support/index.html, ...) so the web server answers them with a 200 instead of the
+// single-page app's 404 fallback. Google Ads sitelinks and crawlers reject a link that answers 404. The same app loads on top of the text below.
+const APP_PAGES: Array<{ path: string; title: string; description: string; body: string }> = [
+  {
+    path: 'support',
+    title: 'Support | The Painted Painter',
+    description: 'Answers about prices, deposits, painters, contracts and refunds at The Painted Painter, and how to reach our support team Monday to Friday, 8 AM to 6 PM Pacific.',
+    body: '<h1>Support</h1><p>Our support team is available Monday through Friday, 8 AM to 6 PM Pacific Time. Email support@thepaintedpainter.com or call (619) 724-2702.</p><p>A 10% deposit secures your painter and locks in your price; the balance is paid directly to your painter when the job is complete. Your contract is with the painter who confirms your job, and every painter provides license information where their state requires it, proof of insurance and bonding before accepting jobs.</p><p><a href="/">Get your painting price</a></p>',
+  },
+  {
+    path: 'painter-signup',
+    title: 'Join as a Painter | The Painted Painter',
+    description: 'Painting companies: join The Painted Painter for free and receive pre-priced jobs from customers in your area.',
+    body: '<h1>Join as a painter</h1><p>The Painted Painter sends painting companies pre-priced jobs from customers who have already seen their price and are ready to book. Joining is free. Sign up with your company details, license (where your state requires it) and insurance; once verified you can accept jobs in your area, with a 10% deposit from the customer paid up front.</p><p><a href="/support/">Support</a> · <a href="/terms/">Terms of Service</a></p>',
+  },
+  {
+    path: 'auth/sign-in',
+    title: 'Sign In | The Painted Painter',
+    description: 'Sign in to The Painted Painter to see your painting projects, offers, contracts, messages and schedule.',
+    body: '<h1>Sign in</h1><p>Customers and painters sign in with the same email and password to see projects, offers, contracts, messages and schedule. New here? <a href="/">Get your painting price</a> or <a href="/painter-signup/">join as a painter</a>. Need help? <a href="/support/">Support</a>.</p>',
+  },
+]
+
+function appPage(template: string, page: { path: string; title: string; description: string; body: string }): string {
+  const url = `${SITE}/${page.path}/`
+  let html = template
+  html = html.replace(/\s*<!--[^\n]*-->\s*<script type="application\/ld\+json">[\s\S]*?<\/script>/g, '')
+  html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${esc(page.title)}</title>`)
+  html = html.replace(/<meta name="description"[^>]*\/>/, `<meta name="description" content="${esc(page.description)}" />`)
+  html = html.replace(/<link rel="canonical"[^>]*\/>/, `<link rel="canonical" href="${url}" />`)
+  html = html.replace(/<meta property="og:title"[^>]*\/>/, `<meta property="og:title" content="${esc(page.title)}" />`)
+  html = html.replace(/<meta property="og:description"[^>]*\/>/, `<meta property="og:description" content="${esc(page.description)}" />`)
+  html = html.replace(/<meta property="og:url"[^>]*\/>/, `<meta property="og:url" content="${url}" />`)
+  html = html.replace(/<meta name="twitter:title"[^>]*\/>/, `<meta name="twitter:title" content="${esc(page.title)}" />`)
+  html = html.replace(/<meta name="twitter:description"[^>]*\/>/, `<meta name="twitter:description" content="${esc(page.description)}" />`)
+  return html.replace('<div id="root"></div>', `<div id="root">${page.body}</div>`)
+}
 
 interface MapPainterRow {
   id: string
@@ -194,6 +234,12 @@ async function main() {
     const dir = join(DIST, 'painters', row.id)
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'index.html'), painterPage(template, row, details[i]))
+  }
+
+  for (const page of APP_PAGES) {
+    const dir = join(DIST, page.path)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'index.html'), appPage(template, page))
   }
 
   writeFileSync(join(DIST, 'sitemap.xml'), buildSitemap(painters))
