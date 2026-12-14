@@ -11,9 +11,15 @@ export async function confirmDepositPaid(
   checkoutSessionId: string | null,
   supabase: ReturnType<typeof createClient>,
 ): Promise<void> {
+  // How the deposit was paid: by card, and by Painter Credit held on the job. A refund later needs to know which part is which.
+  const { data: pre } = await supabase.from('quote_selections').select('deposit_amount, credit_applied_cents, customer_id, customer_confirm_token').eq('id', quoteSelectionId).maybeSingle()
+  const depositCents = Math.round(Number(pre?.deposit_amount ?? 0) * 100)
+  const creditCents = Math.min(Math.max(0, Number(pre?.credit_applied_cents) || 0), depositCents)
+
   const { data: job, error: updateError } = await supabase
     .from('quote_selections')
     .update({
+      deposit_cash_cents: depositCents - creditCents,
       deposit_status: 'paid',
       status: 'confirmed',
       confirmed_at: new Date().toISOString(),
@@ -27,6 +33,14 @@ export async function confirmDepositPaid(
   if (updateError || !job) {
     console.error(`Failed to update quote_selections for job ${quoteSelectionId}:`, updateError)
     return
+  }
+
+  // The credit is spent only now that the deposit is really paid. (A unique index means a replayed event can't spend it twice.)
+  if (creditCents > 0 && pre?.customer_id) {
+    const { error: ledgerError } = await supabase.from('customer_credits').insert({
+      customer_id: pre.customer_id, amount_cents: -creditCents, kind: 'applied', job_id: quoteSelectionId, note: 'Used on the deposit',
+    })
+    if (ledgerError && ledgerError.code !== '23505') console.error(`Could not record the credit used on job ${quoteSelectionId}:`, ledgerError)
   }
 
   if (!job.accepted_by) {
@@ -110,6 +124,7 @@ export async function confirmDepositPaid(
             guaranteedPrice: job.guaranteed_price,
             scheduledDate: job.scheduled_date,
             scheduledEndDate: job.scheduled_end_date,
+            cancelContractUrl: pre?.customer_confirm_token ? `${Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'}/cancel-contract?token=${pre.customer_confirm_token}` : null,
             projectsUrl: job.customer_id ? `${Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'}/customer/dashboard/projects` : null,
           },
           attachments: icsAttachments,

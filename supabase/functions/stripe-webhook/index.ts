@@ -342,7 +342,7 @@ async function handleQuoteSelectionDepositPaid(
   // the status condition on the update below means a second delivery changes nothing and re-sends nothing.
   const { data: pending } = await supabase
     .from('quote_selections')
-    .select('id, status, deposit_status, deposit_amount, date_state')
+    .select('id, status, deposit_status, deposit_amount, date_state, credit_applied_cents')
     .eq('id', quoteSelectionId)
     .maybeSingle()
   if (!pending) {
@@ -353,7 +353,8 @@ async function handleQuoteSelectionDepositPaid(
     console.log(`Ignoring deposit event for job ${quoteSelectionId}: already ${pending.status}/${pending.deposit_status}`)
     return
   }
-  const expectedCents = Math.round(Number(pending.deposit_amount) * 100)
+  // the card is charged the deposit less any Painter Credit held on the job when checkout began
+  const expectedCents = Math.round(Number(pending.deposit_amount) * 100) - Math.max(0, Number(pending.credit_applied_cents) || 0)
   if (session.payment_status !== 'paid' || session.amount_total !== expectedCents) {
     console.error(`DEPOSIT MISMATCH for job ${quoteSelectionId}: paid ${session.amount_total} (${session.payment_status}), expected ${expectedCents}. Not confirming. Session ${session.id}`)
     return

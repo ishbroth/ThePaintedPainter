@@ -27,6 +27,8 @@ import Stripe from 'https://esm.sh/stripe@13.10.0?target=deno'
 import { contractGate } from '../_shared/contractStore.ts'
 import { skipsPayment } from '../_shared/depositBypass.ts'
 import { confirmDepositPaid } from '../_shared/depositPaid.ts'
+import { availableCredit } from '../_shared/credits.ts'
+import { applyCreditToDeposit } from '../_shared/creditMath.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -77,6 +79,16 @@ serve(async (req: Request) => {
       return json({ paid: true })
     }
 
+    // Painter Credit (from an earlier refund) is used first; the card is charged only for what is left. The credit is held on the job
+    // now, so it cannot pay another deposit at the same time, and is only spent once the payment really goes through (confirmDepositPaid).
+    const credit = applyCreditToDeposit(depositCents, await availableCredit(supabase, owner?.customer_id ?? null, job.id))
+    await supabase.from('quote_selections').update({ credit_applied_cents: credit.creditCents }).eq('id', job.id)
+    if (credit.payCents === 0) {
+      // credit covers the whole deposit: no card, no Stripe
+      await confirmDepositPaid(job.id, null, supabase)
+      return json({ paid: true })
+    }
+
     const { data: painter } = await supabase.from('painters').select('company_name').eq('id', job.accepted_by).maybeSingle()
 
     const stripe = new Stripe(stripeSecretKey, { apiVersion: '2023-10-16', httpClient: Stripe.createFetchHttpClient() })
@@ -91,14 +103,16 @@ serve(async (req: Request) => {
             currency: 'usd',
             product_data: {
               name: `10% deposit for painting project with ${painter?.company_name ?? 'your painter'}`,
-              description: `Project ID: ${job.id}`,
+              description: credit.creditCents > 0
+                ? `Project ID: ${job.id}. After $${(credit.creditCents / 100).toFixed(2)} of Painter Credit.`
+                : `Project ID: ${job.id}`,
             },
-            unit_amount: depositCents,
+            unit_amount: credit.payCents,
           },
           quantity: 1,
         },
       ],
-      metadata: { projectId: job.id, kind: 'quote_selection', depositCents: String(depositCents) },
+      metadata: { projectId: job.id, kind: 'quote_selection', depositCents: String(depositCents), creditCents: String(credit.creditCents) },
     }
     // hosted: Stripe's own page, which sends the customer back to the booking page afterwards.
     // embedded: the form is drawn inside the app; when the card is accepted the page itself carries on (no redirect unless the bank asks for one).

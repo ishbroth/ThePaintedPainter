@@ -134,6 +134,8 @@ serve(async (req: Request) => {
       completedAt: r.completed_at,
       reviewToken: r.status === 'completed' && !r.review_submitted_at ? r.review_token : null,
       reviewSubmitted: !!r.review_submitted_at,
+      // the "Contract cancelled?" button: only on a job whose deposit is paid
+      contractToken: r.status === 'confirmed' || r.status === 'completed' ? r.customer_confirm_token : null,
       // The customer owns this row (matched by their account), so it's safe to hand them
       // their own pay-deposit link here; only offered once a painter has set a date.
       confirmUrl: r.status === 'painter_accepted' && ['painter_offered', 'agreed', 'customer_countered'].includes(r.date_state)

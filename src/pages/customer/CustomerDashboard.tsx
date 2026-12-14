@@ -49,6 +49,8 @@ export default function CustomerDashboard() {
   // sync_loyalty_decay applies any due decay and returns the current numbers.
   const [loyalty, setLoyalty] = useState<{ balance: number; discount: number } | null>(null);
   const [projects, setProjects] = useState<Project[] | null>(null);
+  // Painter Credit from a settled refund: nothing is shown until there is some
+  const [creditCents, setCreditCents] = useState(0);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -66,6 +68,13 @@ export default function CustomerDashboard() {
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load projects'))
       .finally(() => setLoading(false));
   }, [session?.access_token]);
+
+  useEffect(() => {
+    if (!session?.user?.id) return;
+    supabase.from('customer_credits').select('amount_cents').eq('customer_id', session.user.id).then(({ data }) => {
+      setCreditCents(Math.max(0, (data ?? []).reduce((sum, r) => sum + (r.amount_cents ?? 0), 0)));
+    });
+  }, [session?.user?.id]);
 
   const profileId = profile?.id;
   useEffect(() => {
@@ -117,6 +126,12 @@ export default function CustomerDashboard() {
             ? <> · saving <span className="text-[var(--accent-blue)] font-semibold">{discount}%</span> on your next project</>
             : <> · 1 pt per $100 booked, 20 pts = 1% off</>}
           {toNext > 0 && discount > 0 ? <span className="text-[var(--text-faint)]"> · {toNext} to next 1%</span> : null}
+        </p>
+      )}
+
+      {creditCents > 0 && (
+        <p className="text-xs mt-2 px-1" style={{ color: 'var(--text-secondary)' }}>
+          <span className="font-semibold" style={{ color: 'var(--success)' }}>Painter Credit: {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(creditCents / 100)}</span> · applied to the deposit of your next job
         </p>
       )}
 

@@ -14,6 +14,8 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
+import { availableCredit } from '../_shared/credits.ts'
+import { applyCreditToDeposit } from '../_shared/creditMath.ts'
 import { describeTiming } from '../_shared/offers.ts'
 import { contractGate } from '../_shared/contractStore.ts'
 
@@ -50,6 +52,11 @@ serve(async (req: Request) => {
     if (!job.accepted_by) return json({ error: 'No painter has accepted this job yet' }, 409)
 
     const paid = job.deposit_status === 'paid'
+
+    // Painter Credit (from an earlier settled refund) comes off the deposit first; the card pays what is left
+    const { data: owner } = await supabase.from('quote_selections').select('customer_id').eq('id', job.id).maybeSingle()
+    const depositCents = Math.round(Number(job.deposit_amount ?? 0) * 100)
+    const credit = paid ? { creditCents: 0, payCents: depositCents } : applyCreditToDeposit(depositCents, await availableCredit(supabase, owner?.customer_id ?? null, job.id))
     const { data: painter } = await supabase
       .from('painters')
       .select('company_name, owner_name, email, phone')
@@ -62,6 +69,8 @@ serve(async (req: Request) => {
       guaranteedPrice: job.guaranteed_price,
       depositAmount: job.deposit_amount,
       depositStatus: job.deposit_status,
+      creditCents: credit.creditCents,
+      payCents: credit.payCents,
       confirmedAt: job.confirmed_at,
       scheduledDate: job.scheduled_date,
       scheduledEndDate: job.scheduled_end_date,

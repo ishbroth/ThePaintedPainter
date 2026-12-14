@@ -29,6 +29,8 @@ export interface Project {
   contract?: { pending: boolean; accepted: boolean };
   reviewToken: string | null;
   reviewSubmitted: boolean;
+  /** Paid jobs only: opens the "Contract cancelled?" page. */
+  contractToken?: string | null;
   /** Finished jobs only: the painter's id and the ZIP of the job, for "Work with again". */
   painterId?: string | null;
   zip?: string | null;
@@ -346,6 +348,9 @@ export default function ProjectCard({ project, variant, unread = 0, autoOpenMess
           )}
           <MessageButton jobId={project.id} role="customer" status={project.status} unread={unread} autoOpen={autoOpenMessages} onClosed={onMessagesClosed} />
           <RescheduleRequest projectId={project.id} />
+          {project.contractToken && (
+            <Link to={`/cancel-contract?token=${project.contractToken}`} className="inline-block text-xs text-[var(--text-faint)] underline hover:text-[var(--danger)]">Contract cancelled?</Link>
+          )}
         </div>
       )}
 
@@ -361,6 +366,9 @@ export default function ProjectCard({ project, variant, unread = 0, autoOpenMess
           )}
           {loyalty > 0 && (
             <span className="text-xs text-[var(--accent-blue)]">+{loyalty} loyalty point{loyalty === 1 ? '' : 's'}</span>
+          )}
+          {project.contractToken && (
+            <Link to={`/cancel-contract?token=${project.contractToken}`} className="text-xs text-[var(--text-faint)] underline hover:text-[var(--danger)]">Contract cancelled?</Link>
           )}
         </div>
       )}

@@ -66,6 +66,14 @@ const EMAIL_TYPE_MAP: Record<string, string> = {
   contract_update: 'Your painter sent a contract update: please review',
   contract_response: 'The customer responded to your contract',
   customer_cancelled_request: 'An update on your job: the customer is not moving forward at this time',
+  refund_request_admin: 'Refund request: a customer says a contract fell through',
+  refund_request_received: 'We received your request about your deposit',
+  refund_declined: 'An update on your deposit request',
+  refund_offer: 'Your request was approved: choose how you would like it settled',
+  refund_confirmation: 'Your deposit request is settled',
+  contract_review_invite: 'How did it go? Tell us about your experience',
+  contract_cancelled_painter: 'A contract was cancelled',
+  refund_resolved_admin: 'Refund request settled',
 }
 
 // The sender address for all outgoing emails
@@ -134,6 +142,18 @@ function approvalButtons(reviewUrl: unknown): string {
     + button(`${base}&amp;action=request`, 'Ask for more info / documents', '#2563eb', true)
     + button(`${base}&amp;action=reject`, 'Decline', '#b91c1c', true)
 }
+
+// The "Contract cancelled?" button in the follow-up emails to customers whose deposit is paid. It opens the page where they say what happened;
+// the owner then decides. Separate from the review request above it.
+function cancelContractBlock(url: unknown): string {
+  if (!url) return ''
+  return `<p style="margin:22px 0 2px;font-size:13px;color:#6b7280;">Did something go wrong with this contract?</p>${button(url, 'Contract cancelled?', '#6b7280')}`
+}
+
+const REASON_BLOCK = (label: unknown, remarks: unknown) =>
+  `<p style="margin:16px 0 4px;font-size:12px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#6b7280;">What happened</p>
+   <p style="margin:0 0 6px;"><strong>${label}</strong></p>
+   <p style="margin:0;padding:10px 12px;background:#f9fafb;border-left:3px solid #d1d5db;white-space:pre-wrap;">${remarks || ''}</p>`
 
 function fmtDate(v: unknown): string {
   const s = String(v ?? '')
@@ -224,6 +244,7 @@ ${body}
         <p>This is a friendly reminder that <strong>${projectName}</strong> is coming up${data.scheduledDate ? ` on <strong>${data.scheduledDate}</strong>` : ' soon'}.</p>
         <p>Please make sure the work area is accessible and any furniture or belongings are moved away from the walls.</p>
         <p>If you need to reschedule, please let us know as soon as possible.</p>
+        ${cancelContractBlock(data.cancelContractUrl)}
       `)
 
     case 'project_completed':
@@ -232,6 +253,7 @@ ${body}
         <p>Your project <strong>${projectName}</strong> has been marked as complete!</p>
         <p>We hope you love the results. Your feedback helps us and our painters improve.</p>
         ${data.reviewUrl ? `${button(data.reviewUrl, `Leave a Review`)}` : ''}
+        ${cancelContractBlock(data.cancelContractUrl)}
         <p>Thank you for choosing The Painted Painter!</p>
       `)
 
@@ -518,6 +540,7 @@ ${body}
           ['Remaining balance, due to your painter', formatMoney(Number(data.guaranteedPrice) - Number(data.depositAmount))],
         ])}
         ${data.projectsUrl ? button(data.projectsUrl, 'View My Projects') : ''}
+        ${cancelContractBlock(data.cancelContractUrl)}
         <p style="margin:6px 0 0;font-size:13px;color:#6b7280;">Your painter has your contact details and will reach out to confirm. You pay the remaining balance directly to them. To change the date, use My Projects or reply here.</p>
       `)
 
@@ -683,6 +706,101 @@ ${body}
       `)
     }
 
+    case 'refund_request_admin':
+      return wrap(`
+        <p style="margin-top:0;"><strong>${data.customerName || 'A customer'}</strong> says their contract with <strong>${data.painterName || 'a painter'}</strong> fell through and is asking for their deposit back.</p>
+        ${REASON_BLOCK(data.reason, data.remarks)}
+        ${detailTable('The job', [
+          ['Customer', data.customerName], ['Customer email', data.customerEmail], ['Project', data.projectLabel], ['ZIP', data.zipCode],
+          ['Painter', data.painterName], ['Painter contact', [data.painterOwner, data.painterEmail, data.painterPhone].filter(Boolean).join(' · ')],
+          ['Job price', formatMoney(data.guaranteedPrice)], ['Work was scheduled', data.scheduledDate ? fmtDate(data.scheduledDate) : ''],
+          ['Marked complete by painter', data.completed ? 'Yes' : 'No'],
+        ])}
+        ${detailTable('The deposit', [
+          ['Deposit', formatMoney(data.depositAmount)], ['Paid by card', formatMoney(data.cashAmount)], ['Paid with Painter Credit', Number(data.creditAmount) > 0 ? formatMoney(data.creditAmount) : ''],
+        ])}
+        <p style="margin:18px 0 0;font-size:14px;">Nothing has been decided. Open the request to offer a refund (the customer then chooses a 90% cash refund, 110% Painter Credit, or to re-book) or to decline.</p>
+        ${button(`${data.reviewUrl}&amp;action=offer`, 'Offer a refund', '#16a34a', true)}
+        ${button(`${data.reviewUrl}&amp;action=decline`, 'Decline', '#b91c1c', true)}
+      `)
+
+    case 'refund_request_received':
+      return wrap(`
+        <p style="margin-top:0;">Hi ${data.customerName || 'there'},</p>
+        <p>We received your request about your deposit for the job with <strong>${data.painterName || 'your painter'}</strong>. We are reviewing what you told us and will email you as soon as we have an answer.</p>
+        <p style="font-size:13px;color:#6b7280;">You do not need to do anything else for now.</p>
+      `)
+
+    case 'refund_declined':
+      return wrap(`
+        <p style="margin-top:0;">Hi ${data.customerName || 'there'},</p>
+        <p>We looked at your request about your deposit for the job with <strong>${data.painterName || 'your painter'}</strong>, and we are not able to approve a refund this time.</p>
+        ${data.message ? `<p style="margin:0;padding:10px 12px;background:#f9fafb;border-left:3px solid #d1d5db;white-space:pre-wrap;">${data.message}</p>` : ''}
+        <p>If you believe something was missed, just reply to this email and we will take another look.</p>
+      `)
+
+    case 'refund_offer':
+      return wrap(`
+        <p style="margin-top:0;">Hi ${data.customerName || 'there'},</p>
+        <p>We are sorry the job with <strong>${data.painterName || 'your painter'}</strong> did not work out. We approved your request, based on a deposit of <strong>${formatMoney(data.approvedAmount)}</strong>. Choose how you would like it settled. You can choose one, once.</p>
+        ${data.message ? `<p style="margin:0 0 6px;padding:10px 12px;background:#f9fafb;border-left:3px solid #d1d5db;white-space:pre-wrap;">${data.message}</p>` : ''}
+
+        ${data.accountOptions === false ? '' : `
+        <p style="margin:22px 0 2px;font-size:16px;"><strong>Re-book: same job, same price</strong></p>
+        <p style="margin:0;font-size:14px;color:#4b5563;">We keep your ${formatMoney(data.rebookAmount)} deposit and apply all of it to your next painter. Your job goes straight to a new list of painters, without the one that did not work out, and the price you were given stays the same until ${fmtDate(String(data.expiresAt ?? '').slice(0, 10))}. No need to answer the questions again.</p>
+        ${button(data.rebookUrl, 'Re-book my job', '#2563eb', true)}
+
+        <p style="margin:22px 0 2px;font-size:16px;"><strong>Painter Credit: ${formatMoney(data.creditAmount)} (110%)</strong></p>
+        <p style="margin:0;font-size:14px;color:#4b5563;">${formatMoney(data.creditAmount)} of credit on your account, used toward the deposit of your next job, as priced by our estimator. Whatever is left stays on your account until it is used up.</p>
+        ${button(data.creditUrl, 'Take Painter Credit', '#16a34a', true)}`}
+
+        ${data.refundAvailable ? `
+        <p style="margin:22px 0 2px;font-size:16px;"><strong>Refund to your card: ${formatMoney(data.refundAmount)} (90%)</strong></p>
+        <p style="margin:0;font-size:14px;color:#4b5563;">${formatMoney(data.refundAmount)} goes back to the card you paid with, usually within 5 to 10 business days.${Number(data.creditBackAmount) > 0 ? ` The ${formatMoney(data.creditBackAmount)} of your deposit that was Painter Credit comes back to you as credit.` : ''}</p>
+        ${button(data.refundUrl, 'Refund to my card', '#6b7280', true)}` : ''}
+
+        <p style="margin:18px 0 0;font-size:13px;color:#6b7280;">This offer is good until ${fmtDate(String(data.expiresAt ?? '').slice(0, 10))}. Each button opens a page where you confirm your choice before anything happens.</p>
+      `)
+
+    case 'refund_confirmation':
+      return wrap(`
+        <p style="margin-top:0;">Hi ${data.customerName || 'there'},</p>
+        ${data.choice === 'refund' ? `<p>Your refund of <strong>${formatMoney(data.refundAmount)}</strong> has been sent to the card you paid with. Banks usually show it within 5 to 10 business days.${Number(data.creditAmount) > 0 ? ` The ${formatMoney(data.creditAmount)} of your deposit that was Painter Credit is back on your account as credit.` : ''}</p>` : ''}
+        ${data.choice === 'credit' ? `<p><strong>${formatMoney(data.creditAmount)}</strong> of Painter Credit is now on your account. It is applied automatically to the deposit of your next job, and whatever is left stays until you use it.</p>` : ''}
+        ${data.choice === 'rebook' ? `<p>Your job is open to new painters. Your <strong>${formatMoney(data.creditAmount)}</strong> deposit is kept on your account and will be applied in full to your next painter's deposit. Your price stays the same until ${fmtDate(String(data.expiresAt ?? '').slice(0, 10))}.</p>
+        ${data.resumeUrl ? button(data.resumeUrl, 'Choose a new painter', '#2563eb', true) : ''}` : ''}
+        ${data.dashboardUrl ? button(data.dashboardUrl, 'Open my dashboard', '#6b7280') : ''}
+        <p style="font-size:13px;color:#6b7280;">We are sorry this one did not work out, and thank you for giving us the chance to make it right.</p>
+      `)
+
+    case 'contract_review_invite':
+      return wrap(`
+        <p style="margin-top:0;">Hi ${data.customerName || 'there'},</p>
+        <p>Whatever happened with <strong>${data.painterName || 'your painter'}</strong>, your experience matters to other homeowners and helps us keep the network honest. If you would like to, tell us how it went.</p>
+        ${data.reviewUrl ? button(data.reviewUrl, 'Leave a review', '#2563eb') : ''}
+        <p style="font-size:13px;color:#6b7280;">This is separate from your deposit request and does not change it.</p>
+      `)
+
+    case 'contract_cancelled_painter':
+      return wrap(`
+        <p style="margin-top:0;">Hi ${data.ownerName || 'there'},</p>
+        <p>The contract for the <strong>${data.projectLabel || 'painting project'}</strong>${data.zipCode ? ` in ZIP ${data.zipCode}` : ''} for <strong>${data.customerFirstName || 'the customer'}</strong> has been cancelled. The job is off your schedule and the dates are free again.</p>
+        <p>If you have questions about this, just reply to this email.</p>
+        ${data.dashboardUrl ? button(data.dashboardUrl, 'Open your dashboard') : ''}
+      `)
+
+    case 'refund_resolved_admin':
+      return wrap(`
+        <p style="margin-top:0;"><strong>${data.customerName || 'A customer'}</strong> answered the offer for the job with <strong>${data.painterName || 'a painter'}</strong>.</p>
+        ${detailTable('What they chose', [
+          ['Choice', data.choice === 'refund' ? 'Refund to card (90%)' : data.choice === 'credit' ? 'Painter Credit (110%)' : 'Re-book (100% deposit kept as credit)'],
+          ['Sent to their card', data.choice === 'refund' ? formatMoney(data.refundAmount) : ''],
+          ['Credit on their account', Number(data.creditAmount) > 0 ? formatMoney(data.creditAmount) : ''],
+          ['Reason they gave', data.reason], ['Customer', `${data.customerName || ''} ${data.customerEmail || ''}`.trim()],
+        ])}
+        <p style="font-size:13px;color:#6b7280;">The contract is cancelled and the painter has been told.${data.choice === 'refund' ? ' The refund was issued through Stripe from your account.' : ''}${data.choice === 'rebook' ? ' The job is out to new painters, without this one.' : ''}</p>
+      `)
+
     case 'customer_cancelled_request':
       return wrap(`
         <p style="margin-top:0;">Hi ${data.ownerName || 'there'},</p>
@@ -765,6 +883,7 @@ ${body}
         <p style="margin-top:0;"><strong>${data.painterCompanyName || 'Your painter'}</strong> accepted your dates. Pay your deposit to lock them in.</p>
         ${detailTable('Agreed dates', [['Work happens', dateRange(data.startDate, data.endDate)]])}
         ${data.confirmUrl ? button(data.confirmUrl, 'Pay deposit &amp; confirm', '#16a34a', true) : ''}
+        <p style="margin:4px 0 0;font-size:12px;color:#6b7280;">If your contract with the painter later falls through, you can ask for your deposit back. If approved, you can choose a refund to your card of 90% of the deposit, Painter Credit worth 110% toward your next job, or re-book the same job at the same price.</p>
       `)
 
     case 'painter_declined_suggestions': {

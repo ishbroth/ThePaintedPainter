@@ -31,6 +31,9 @@ import PainterAvailability from './pages/painter/PainterAvailability.tsx';
 import ChoosePainter from './pages/ChoosePainter.tsx';
 import CancelRequest from './pages/CancelRequest.tsx';
 import CancelClaim from './pages/CancelClaim.tsx';
+import CancelContract from './pages/CancelContract.tsx';
+import RefundOptions from './pages/RefundOptions.tsx';
+import RefundReview from './pages/admin/RefundReview.tsx';
 import ResumeSearch from './pages/ResumeSearch.tsx';
 import PainterReview from './pages/admin/PainterReview.tsx';
 import PainterConfirmSignup from './pages/painter/PainterConfirmSignup.tsx';
@@ -119,6 +122,9 @@ function App() {
                 <Route path="/choose-painter" element={<NotForPainters><ChoosePainter /></NotForPainters>} />
                 <Route path="/cancel-request" element={<CancelRequest />} />
                 <Route path="/cancel-claim" element={<CancelClaim />} />
+                <Route path="/cancel-contract" element={<CancelContract />} />
+                <Route path="/refund-options" element={<RefundOptions />} />
+                <Route path="/admin/refund-review" element={<RefundReview />} />
                 <Route path="/resume-search" element={<NotForPainters><ResumeSearch /></NotForPainters>} />
                 <Route path="/admin/painter-review" element={<PainterReview />} />
                 <Route path="/painter/confirm-signup" element={<PainterConfirmSignup />} />

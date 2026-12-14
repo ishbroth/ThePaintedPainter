@@ -37,7 +37,12 @@ const faqs = [
   {
     question: 'What if I paid to secure the painter, and work never begins?',
     answer:
-      'The Painted Painter will verify with the painter assigned to your project, and if no work was completed and the contract was cancelled amicably then your fee will be refunded.',
+      'Tell us using the "Contract cancelled?" button in your emails or on your project. We look at what happened, and if it is approved you choose how to settle it (see the next question).',
+  },
+  {
+    question: 'What if my contract falls through? How do refunds and Painter Credit work?',
+    answer:
+      'Use the "Contract cancelled?" button in your emails or on your project, choose what happened and add a few remarks. We review it, and if it is approved you choose one of three options. A refund to your card of 90% of your deposit. Painter Credit worth 110% of your deposit, applied to the deposit of your next job through us; whatever is left stays on your account until used. Or re-book: the same job at the same price for three months, with your whole deposit kept and applied to your next painter, and the painter who did not work out left out of your new matches. You choose once.',
   },
   {
     question: 'What about my contact information, who gets to see that?',

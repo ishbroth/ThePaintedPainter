@@ -14,6 +14,9 @@ interface JobDetails {
   guaranteedPrice: number;
   depositAmount: number;
   depositStatus: string;
+  /** Painter Credit used on this deposit, and what is left for the card, in cents. */
+  creditCents?: number;
+  payCents?: number;
   scheduledDate: string | null;
   scheduledEndDate: string | null;
   phaseLabel: string | null;
@@ -27,6 +30,12 @@ interface JobDetails {
   // Contact details arrive only after the deposit is paid.
   painter: { companyName: string; ownerName?: string; email?: string; phone?: string } | null;
 }
+
+const dollarsAndCents = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
+
+/** What the customer is told before paying, so nothing about a refund comes as a surprise afterwards. */
+const REFUND_TERMS =
+  'If your contract with the painter falls through, you can ask for your deposit back. If it is approved, you choose: a refund to your card of 90% of the deposit, Painter Credit worth 110% of the deposit toward your next job, or re-book the same job at the same price.';
 
 const currency = (n: number) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(n);
@@ -203,6 +212,11 @@ const ConfirmJob = () => {
           <div style={card}>
             <h2 style={{ marginTop: 0 }}>{job.painter?.companyName}</h2>
             <p style={{ margin: '0 0 4px' }}>Job price: <strong>{currency(job.guaranteedPrice)}</strong> · Deposit due: <strong>{currency(job.depositAmount)}</strong></p>
+            {(job.creditCents ?? 0) > 0 && (
+              <p style={{ margin: '0 0 4px', color: 'var(--success)' }}>
+                Painter Credit: −{dollarsAndCents(job.creditCents ?? 0)} · You pay: <strong>{dollarsAndCents(job.payCents ?? 0)}</strong>
+              </p>
+            )}
             <p style={{ margin: '0 0 4px', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
               Your timing: {job.customerTiming}{estimate ? ` · Expected time on site: ${estimate}` : ''}
             </p>
@@ -311,8 +325,9 @@ const ConfirmJob = () => {
               <ContractWorkspace auth={{ kind: 'token', token }} compact onChange={load} />
               <div style={card}>
                 <button style={{ ...primaryBtn, opacity: busy || !job.contract?.ok ? 0.6 : 1 }} disabled={busy || !job.contract?.ok} onClick={handleConfirmAndPay}>
-                  {busy ? 'Starting checkout…' : `Confirm & pay ${currency(job.depositAmount)} deposit`}
+                  {busy ? 'Starting checkout…' : job.payCents === 0 && (job.creditCents ?? 0) > 0 ? 'Confirm & use my Painter Credit' : `Confirm & pay ${(job.creditCents ?? 0) > 0 ? dollarsAndCents(job.payCents ?? 0) : currency(job.depositAmount)} deposit`}
                 </button>
+                <p style={{ margin: '10px 0 0', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>{REFUND_TERMS}</p>
                 {!job.contract?.ok && (
                   <p style={{ margin: '8px 0 0', color: 'var(--text-faint)', fontSize: '0.85rem' }}>{job.contract?.reason ?? 'Accept your contract above to continue to the deposit.'}</p>
                 )}
@@ -329,7 +344,8 @@ const ConfirmJob = () => {
         <CheckoutSheet
           clientSecret={sheet.clientSecret}
           publishableKey={sheet.publishableKey}
-          amountLabel={currency(job.depositAmount)}
+          amountLabel={(job.creditCents ?? 0) > 0 ? dollarsAndCents(job.payCents ?? 0) : currency(job.depositAmount)}
+          note={REFUND_TERMS}
           onComplete={() => { setSheet(null); setJustPaid(true); }}
           onClose={() => { setSheet(null); void load(); }}
           onFallback={async () => {

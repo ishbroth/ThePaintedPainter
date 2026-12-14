@@ -444,6 +444,7 @@ async function seedFlagshipJobs(p: RosterEntry, userId: string, index: number) {
 
   must(await supabase.from('quote_selections').insert(jobRows).select('id'), 'insert demo jobs');
   await seedContracts(p, index, jobRows);
+  await seedRefundRequests(index, jobRows);
 
   // one unhappy customer on the first flagship, so "Needs your attention" and the follow-up flow can be tried
   const firstFlagship = [...FLAGSHIP_IDS][0] === p.id;
@@ -626,6 +627,42 @@ function daysFromNowFrom(timestamp: string, offsetDays: number): string {
 // ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
+// Refund requests (the "Contract cancelled?" flow) on the first flagship's paid jobs, in the three states a person can find them in: just asked and
+// waiting for the owner, offered (the customer is choosing between a 90% refund, 110% Painter Credit and re-booking), and declined.
+// The made-up customers have no login, so Painter Credit and re-booking (which need an account) cannot be completed for them; the cash refund
+// has no Stripe payment to reverse here and just settles. Their offer link is printed at the end so the options page can be opened.
+const demoRefundLinks: string[] = [];
+
+async function seedRefundRequests(index: number, jobRows: Record<string, unknown>[]) {
+  if (index !== 0) return;
+  const confirmed = jobRows.filter((r) => r.status === 'confirmed');
+  const completed = jobRows.filter((r) => r.status === 'completed');
+  const cents = (row: Record<string, unknown>) => Math.round(Number(row.deposit_amount ?? 0) * 100);
+  const base = (row: Record<string, unknown>, status: string, reason: string, remarks: string) => ({
+    job_id: row.id, customer_id: null, painter_id: row.accepted_by, reason, remarks, status,
+    deposit_cents: cents(row), cash_cents: cents(row), credit_used_cents: 0,
+  });
+  const rows: Record<string, unknown>[] = [];
+  if (confirmed[0]) rows.push(base(confirmed[0], 'requested', 'painter_did_not_complete', 'The crew started the walls and then stopped coming. Two weeks with no word.'));
+  if (confirmed[1]) {
+    rows.push({
+      ...base(confirmed[1], 'offered', 'no_work_no_payment', 'We decided to go a different direction before anyone started.'),
+      offer_base_cents: cents(confirmed[1]), offered_at: timestampDaysAgo(1), expires_at: new Date(Date.now() + 90 * 86400000).toISOString(),
+    });
+  }
+  if (completed[0]) {
+    rows.push({
+      ...base(completed[0], 'declined', 'unsatisfied', 'Not happy with the trim work.'),
+      owner_message: 'We reviewed the photos and the job was finished as contracted.', resolved_at: timestampDaysAgo(2),
+    });
+  }
+  if (rows.length === 0) return;
+  const { data } = await supabase.from('refund_requests').insert(rows).select('status, offer_token');
+  for (const r of data ?? []) {
+    if (r.status === 'offered') demoRefundLinks.push(`https://thepaintedpainter.com/refund-options?token=${r.offer_token}`);
+  }
+}
+
 async function main() {
   console.log(`Seeding ${roster.length} demonstration painters (${roster.filter((r) => r.flagship).length} with full job history)...`);
   let index = 0;
@@ -642,6 +679,7 @@ async function main() {
   console.log('Flagship demo logins (full job history):');
   for (const p of roster.filter((r) => r.flagship)) console.log(`  ${emailFor(p)}   ${p.company_name}, ${p.city}`);
   console.log(`Password for every demo login: ${password}`);
+  if (demoRefundLinks.length) console.log(`A demo refund offer (90% refund / 110% credit / re-book) to open: ${demoRefundLinks.join(' ')}`);
   console.log('Every demo painter uses the same password. Their emails end in .invalid, so no real mail is ever sent.');
 }
 

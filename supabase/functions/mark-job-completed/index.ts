@@ -79,7 +79,7 @@ serve(async (req: Request) => {
       .eq('id', jobId)
       .eq('accepted_by', painter.id)
       .eq('status', 'confirmed')
-      .select('id, customer_id, customer_email, customer_name, phase_label, guaranteed_price, selected_painter_price, review_token')
+      .select('id, customer_id, customer_email, customer_name, phase_label, guaranteed_price, selected_painter_price, review_token, customer_confirm_token')
       .maybeSingle()
 
     if (updateError) throw updateError
@@ -110,6 +110,7 @@ serve(async (req: Request) => {
               customerName: job.customer_name,
               projectName: job.phase_label || `your project with ${painter.company_name}`,
               reviewUrl,
+              cancelContractUrl: `${frontendUrl}/cancel-contract?token=${job.customer_confirm_token}`,
             },
           }),
         })

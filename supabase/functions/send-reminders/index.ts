@@ -66,7 +66,7 @@ serve(async (req: Request) => {
   const where = (j: { customer_street_address: string | null; customer_city: string | null }) =>
     [j.customer_street_address, j.customer_city].filter(Boolean).join(', ') || 'your project'
 
-  const cols = 'id, accepted_by, customer_id, customer_name, customer_email, customer_street_address, customer_city, scheduled_date'
+  const cols = 'id, accepted_by, customer_id, customer_name, customer_email, customer_street_address, customer_city, scheduled_date, customer_confirm_token'
 
   // ---- week_before / day_before ----
   for (const [kind, offset] of [['week_before', 7], ['day_before', 1]] as const) {
@@ -86,6 +86,7 @@ serve(async (req: Request) => {
       if (kind === 'day_before') {
         await email(j.customer_email, 'project_reminder', {
           customerName: j.customer_name, projectName: where(j), scheduledDate: j.scheduled_date,
+          cancelContractUrl: `${frontendUrl}/cancel-contract?token=${j.customer_confirm_token}`,
         })
         await email(painter.email, 'new_notification', {
           title: 'A job starts tomorrow', body: `${where(j)} · ${j.scheduled_date}`, link: `${frontendUrl}/painter/projects`,

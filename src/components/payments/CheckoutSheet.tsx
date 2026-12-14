@@ -13,6 +13,8 @@ interface Props {
   clientSecret: string;
   publishableKey: string;
   amountLabel?: string;
+  /** Small print shown above the payment form (the refund terms). */
+  note?: string;
   onComplete: () => void;
   onClose: () => void;
   onFallback?: () => void;
@@ -33,7 +35,7 @@ const STYLE = `
 @media (prefers-reduced-motion: reduce) { .tpp-sheet, .tpp-sheet-overlay { animation: none; } }
 `;
 
-export default function CheckoutSheet({ clientSecret, publishableKey, amountLabel, onComplete, onClose, onFallback }: Props) {
+export default function CheckoutSheet({ clientSecret, publishableKey, amountLabel, note, onComplete, onClose, onFallback }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const completeRef = useRef(onComplete);
   completeRef.current = onComplete;
@@ -81,6 +83,7 @@ export default function CheckoutSheet({ clientSecret, publishableKey, amountLabe
           <button type="button" className="tpp-sheet-close" onClick={onClose} aria-label="Close">×</button>
         </div>
         <div className="tpp-sheet-body">
+          {note && <p className="tpp-sheet-note" style={{ fontSize: '0.8rem', margin: '0 0 10px' }}>{note}</p>}
           {state === 'loading' && <p className="tpp-sheet-note">Loading secure payment…</p>}
           {state === 'failed' && (
             <div className="tpp-sheet-note">

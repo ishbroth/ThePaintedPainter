@@ -41,3 +41,21 @@ export async function buildReviewUrl(painterId: string): Promise<string> {
 }
 
 export const ADMIN_EMAIL = () => Deno.env.get('APPLICATION_NOTIFICATION_EMAIL') ?? 'iw@thepaintedpainter.com'
+
+// ---- refund requests: the owner decides from an email link, the same no-login way as painter applications ----
+
+export async function buildRefundReviewUrl(requestId: string, days = 120): Promise<string> {
+  const frontendUrl = Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'
+  const exp = Math.floor(Date.now() / 1000) + days * 86400
+  const sig = await hmacHex(secret(), `refund:${requestId}.${exp}`)
+  return `${frontendUrl}/admin/refund-review?id=${requestId}&exp=${exp}&sig=${sig}`
+}
+
+export async function verifyRefundLink(requestId: string, exp: number, sig: string): Promise<boolean> {
+  if (!requestId || !exp || !sig || exp < Math.floor(Date.now() / 1000)) return false
+  const expected = await hmacHex(secret(), `refund:${requestId}.${exp}`)
+  if (expected.length !== sig.length) return false
+  let diff = 0
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ sig.charCodeAt(i)
+  return diff === 0
+}
