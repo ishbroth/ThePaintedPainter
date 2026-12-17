@@ -751,7 +751,7 @@ ${body}
         ${button(data.rebookUrl, 'Re-book my job', '#2563eb', true)}
 
         <p style="margin:22px 0 2px;font-size:16px;"><strong>Painter Credit: ${formatMoney(data.creditAmount)} (110%)</strong></p>
-        <p style="margin:0;font-size:14px;color:#4b5563;">${formatMoney(data.creditAmount)} of credit on your account, used toward the deposit of your next job, as priced by our estimator. Whatever is left stays on your account until it is used up.</p>
+        <p style="margin:0;font-size:14px;color:#4b5563;">${formatMoney(data.creditAmount)} of credit on your account, used toward the deposits of your next jobs, as priced by our estimator, until it is used up. It cannot be turned into cash later.</p>
         ${button(data.creditUrl, 'Take Painter Credit', '#16a34a', true)}`}
 
         ${data.refundAvailable ? `
@@ -766,7 +766,7 @@ ${body}
       return wrap(`
         <p style="margin-top:0;">Hi ${data.customerName || 'there'},</p>
         ${data.choice === 'refund' ? `<p>Your refund of <strong>${formatMoney(data.refundAmount)}</strong> has been sent to the card you paid with. Banks usually show it within 5 to 10 business days.${Number(data.creditAmount) > 0 ? ` The ${formatMoney(data.creditAmount)} of your deposit that was Painter Credit is back on your account as credit.` : ''}</p>` : ''}
-        ${data.choice === 'credit' ? `<p><strong>${formatMoney(data.creditAmount)}</strong> of Painter Credit is now on your account. It is applied automatically to the deposit of your next job, and whatever is left stays until you use it.</p>` : ''}
+        ${data.choice === 'credit' ? `<p><strong>${formatMoney(data.creditAmount)}</strong> of Painter Credit is now on your account. It is applied automatically to your deposits, job after job, until it is used up. It cannot be turned into cash later.</p>` : ''}
         ${data.choice === 'rebook' ? `<p>Your job is open to new painters. Your <strong>${formatMoney(data.creditAmount)}</strong> deposit is kept on your account and will be applied in full to your next painter's deposit. Your price stays the same until ${fmtDate(String(data.expiresAt ?? '').slice(0, 10))}.</p>
         ${data.resumeUrl ? button(data.resumeUrl, 'Choose a new painter', '#2563eb', true) : ''}` : ''}
         ${data.dashboardUrl ? button(data.dashboardUrl, 'Open my dashboard', '#6b7280') : ''}
@@ -883,7 +883,7 @@ ${body}
         <p style="margin-top:0;"><strong>${data.painterCompanyName || 'Your painter'}</strong> accepted your dates. Pay your deposit to lock them in.</p>
         ${detailTable('Agreed dates', [['Work happens', dateRange(data.startDate, data.endDate)]])}
         ${data.confirmUrl ? button(data.confirmUrl, 'Pay deposit &amp; confirm', '#16a34a', true) : ''}
-        <p style="margin:4px 0 0;font-size:12px;color:#6b7280;">If your contract with the painter later falls through, you can ask for your deposit back. If approved, you can choose a refund to your card of 90% of the deposit, Painter Credit worth 110% toward your next job, or re-book the same job at the same price.</p>
+        <p style="margin:4px 0 0;font-size:12px;color:#6b7280;">If your contract with the painter later falls through, you can ask for your deposit back. If approved, you can choose a refund to your card of 90% of the deposit, Painter Credit worth 110% toward your deposits on later jobs, or re-book the same job at the same price.</p>
       `)
 
     case 'painter_declined_suggestions': {

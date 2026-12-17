@@ -35,7 +35,7 @@ const dollarsAndCents = (cents: number) => new Intl.NumberFormat('en-US', { styl
 
 /** What the customer is told before paying, so nothing about a refund comes as a surprise afterwards. */
 const REFUND_TERMS =
-  'If your contract with the painter falls through, you can ask for your deposit back. If it is approved, you choose: a refund to your card of 90% of the deposit, Painter Credit worth 110% of the deposit toward your next job, or re-book the same job at the same price.';
+  'If your contract with the painter falls through, you can ask for your deposit back. If it is approved, you choose: a refund to your card of 90% of the deposit, Painter Credit worth 110% of the deposit (used toward your deposits on later jobs until it is used up), or re-book the same job at the same price.';
 
 const currency = (n: number) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(n);

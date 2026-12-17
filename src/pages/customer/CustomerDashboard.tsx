@@ -131,7 +131,7 @@ export default function CustomerDashboard() {
 
       {creditCents > 0 && (
         <p className="text-xs mt-2 px-1" style={{ color: 'var(--text-secondary)' }}>
-          <span className="font-semibold" style={{ color: 'var(--success)' }}>Painter Credit: {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(creditCents / 100)}</span> · applied to the deposit of your next job
+          <span className="font-semibold" style={{ color: 'var(--success)' }}>Painter Credit: {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(creditCents / 100)}</span> · applied to your deposits until it is used up
         </p>
       )}
 

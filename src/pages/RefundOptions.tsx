@@ -94,7 +94,7 @@ export default function RefundOptions() {
             </p>
           )}
           {done.choice === 'credit' && (
-            <p style={{ color: 'var(--text-primary)' }}><strong>{money(done.creditCents ?? 0)}</strong> of Painter Credit is on your account. It is applied to the deposit of your next job automatically.</p>
+            <p style={{ color: 'var(--text-primary)' }}><strong>{money(done.creditCents ?? 0)}</strong> of Painter Credit is on your account. It is applied to your deposits automatically, job after job, until it is used up.</p>
           )}
           {done.choice === 'rebook' && (
             <>
@@ -133,7 +133,7 @@ export default function RefundOptions() {
           <button type="button" style={option('credit')} onClick={() => setChoice('credit')}>
             <strong>Painter Credit: {money(offer.credit.creditCents)} (110%)</strong>
             <span style={{ display: 'block', ...text, fontSize: '0.9rem', marginTop: 4 }}>
-              Credit on your account toward the deposit of your next job, as priced by our estimator. Whatever is left stays until it is used.
+              Credit on your account, used toward the deposits of your next jobs, as priced by our estimator, until it is used up. It cannot be turned into cash later.
             </span>
           </button>
           </>)}
