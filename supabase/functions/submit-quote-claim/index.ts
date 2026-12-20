@@ -27,6 +27,7 @@ import { cleanConversation, conversationRejected, conversationNote } from '../_s
 import { painterBreakdown } from '../_shared/priceBreakdown.ts'
 import { cleanScope } from '../_shared/scopeSummary.ts'
 import { ADMIN_EMAIL } from '../_shared/adminLink.ts'
+import { marketNeedsPainters } from '../_shared/networkTarget.ts'
 
 const formatUsd = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n)
 
@@ -219,6 +220,8 @@ serve(async (req: Request) => {
     type PainterRow = { id: string; user_id: string | null; email: string; company_name: string; owner_name: string; phone: string; zip_code: string; leads_paused: boolean | null; paused_until: string | null; blackout_dates: unknown }
 
     let notifiedPainters: PainterRow[] = []
+    // a thin market (fewer approved painters than MARKET_NETWORK_TARGET): a Mystery job also goes to outside companies, to grow the network
+    let growMarket = false
 
     if (selectionType === 'specific_painter') {
       const { data: painter, error: painterError } = await supabase
@@ -258,6 +261,7 @@ serve(async (req: Request) => {
       const inRange = (painters ?? [])
         .map((p) => ({ ...p, distance: quoteZip ? milesBetweenZips(coords, quoteZip, p.zip_code) : null }))
         .filter((p) => p.distance !== null && p.distance <= SERVICE_RADIUS_MILES)
+      growMarket = inRange.length > 0 && marketNeedsPainters(inRange.length)
       const free = inRange.filter((p) => evaluateAvailability(p, claimTiming, durationDays).show)
       // everyone booked on those dates: painters who keep accepting jobs while booked, crews of three or more first, small crews only for small jobs
       const overbooked = free.length > 0 ? [] : inRange
@@ -297,6 +301,7 @@ serve(async (req: Request) => {
         photos: photos ?? [],
         notified_painters: notifiedPainters.map((p) => p.id),
         status: searching ? 'searching_painter' : 'offer_sent',
+        outreach_alongside: growMarket && !searching,
         offer_sent_at: new Date().toISOString(),
         commission_rate: COMMISSION_RATE,
         painter_payout_amount: painterPayoutAmount,
@@ -438,6 +443,15 @@ serve(async (req: Request) => {
         },
       }),
     }).catch((err) => console.error('claim_received email failed:', err))
+
+    // thin market: invite outside painting companies for this same job while the network painters consider it
+    if (growMarket) {
+      await fetch(`${supabaseUrl}/functions/v1/outreach-painters`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${serviceRoleKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId: inserted.id }),
+      }).catch((err) => console.error('outreach failed:', err))
+    }
 
     const notifiedCount = emailResults.filter((r) => r.status === 'fulfilled').length
 

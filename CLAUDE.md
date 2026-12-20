@@ -35,6 +35,7 @@ reserved `.invalid` domain; `send-email` skips those addresses.
   invited again plus 3 new ones), then never-invited ones. After 3 invitations with no response a company is rotated out (never deleted) and comes
   back only once the area has nobody else left. A company that signs up or unsubscribes leaves the rotation. A round also goes out when every
   painter offered a Mystery Painter job declines (`decline-job`), and a newly approved painter can still take that job (`_shared/openJobs.ts`).
+  **Thin markets:** while a market (50 miles around the customer's ZIP) has fewer than `MARKET_NETWORK_TARGET` approved real painters (10, in `_shared/networkTarget.ts`), a Mystery Painter job is offered to the network AND outside companies are invited at the same time (`quote_selections.outreach_alongside`; a painter who signs up can still take it while it is unaccepted, `_shared/openJobs.ts`). From that many painters on, outreach happens only when nobody is in range or every painter declines.
   Each invitation is a one-time invitation for that one job. `outreach-painters` with `{"dryRunZip":"<zip>"}` (service role) shows the rotation for a ZIP without contacting anyone.
 - Customer-painter messages (`job-messages`) can be reported and blocked. A block turns messaging off for ONE job, per side
   (`customer_blocked_messages` / `painter_blocked_messages` on `quote_selections`; the job itself carries on, and the other person is never told who

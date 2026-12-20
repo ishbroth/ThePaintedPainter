@@ -307,11 +307,13 @@ serve(async (req: Request) => {
 
     const { data: job } = await supabase
       .from('quote_selections')
-      .select('id, status, customer_email, quote_zip, painter_payout_amount, customer_preferred_date, customer_start_date, customer_end_date, dates_flexible, timeline, project_summary')
+      .select('id, status, customer_email, quote_zip, outreach_alongside, painter_payout_amount, customer_preferred_date, customer_start_date, customer_end_date, dates_flexible, timeline, project_summary')
       .eq('id', jobId)
       .maybeSingle()
     // waiting for a painter, or a Mystery Painter job whose painters have all declined (the customer is choosing; a newly approved painter can still take it)
-    if (!job || !['searching_painter', 'needs_new_painter'].includes(job.status) || !job.quote_zip) return json({ ok: false, reason: 'Job is not waiting for a painter' })
+    // (or a Mystery job in a thin market that is also open to the network: outreach_alongside)
+    const open = job && (['searching_painter', 'needs_new_painter'].includes(job.status) || (job.status === 'offer_sent' && job.outreach_alongside))
+    if (!job || !open || !job.quote_zip) return json({ ok: false, reason: 'Job is not waiting for a painter' })
     // a made-up customer (demonstration or test, ".invalid" address) never triggers a real search; tests pass testPlaces instead
     if (!testPlaces && /@[^@]*\.invalid$/i.test(String(job.customer_email ?? ''))) return json({ ok: false, reason: 'Demonstration job: no real companies were contacted' })
 

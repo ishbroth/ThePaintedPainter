@@ -29,8 +29,9 @@ export async function attachOpenJobsToPainter(
 
   const { data: jobs } = await supabase
     .from('quote_selections')
-    .select('id, claim_token, quote_zip, customer_name, customer_preferred_date, customer_start_date, customer_end_date, dates_flexible, timeline, estimated_days, painter_payout_amount, guaranteed_price, project_summary, photos, notified_painters')
-    .in('status', ['searching_painter', 'needs_new_painter'])
+    .select('id, claim_token, status, quote_zip, customer_name, customer_preferred_date, customer_start_date, customer_end_date, dates_flexible, timeline, estimated_days, painter_payout_amount, guaranteed_price, project_summary, photos, notified_painters')
+    // also a Mystery job in a thin market that went to the network and to outside companies together, and is still unaccepted
+    .or('status.in.(searching_painter,needs_new_painter),and(status.eq.offer_sent,outreach_alongside.eq.true)')
     .eq('selection_type', 'guaranteed')
     .order('offer_sent_at', { ascending: true })
 
@@ -40,6 +41,7 @@ export async function attachOpenJobsToPainter(
   for (const job of jobs ?? []) {
     const distance = job.quote_zip ? milesBetweenZips(coords, job.quote_zip, painter.zip_code) : null
     if (distance === null || distance > SERVICE_RADIUS_MILES) continue
+    if ((job.notified_painters ?? []).includes(painter.id)) continue
     const days = job.estimated_days ?? estimateWorkingDays(Number(job.guaranteed_price) || 0)
     const timing = { startDate: job.customer_start_date, endDate: job.customer_end_date, flexible: !!job.dates_flexible, timeline: job.timeline }
     if (!evaluateAvailability(painter, timing, days).show) continue
@@ -49,7 +51,7 @@ export async function attachOpenJobsToPainter(
       .from('quote_selections')
       .update({ status: 'offer_sent', notified_painters: [...(job.notified_painters ?? []), painter.id], offer_sent_at: new Date().toISOString(), fallback_token: null, fallback_expires_at: null, fallback_suggestions: null })
       .eq('id', job.id)
-      .in('status', ['searching_painter', 'needs_new_painter'])
+      .eq('status', job.status)
       .select('id')
     if (!updated || updated.length === 0) continue
     await sendPainterOffer(supabase, env, job as OfferJob, painter)
