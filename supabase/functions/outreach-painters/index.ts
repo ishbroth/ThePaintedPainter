@@ -32,6 +32,8 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import { describeTiming } from '../_shared/offers.ts'
+import { scrubAll } from '../_shared/contactScrub.ts'
+import { cleanScope } from '../_shared/scopeSummary.ts'
 import { ADMIN_EMAIL } from '../_shared/adminLink.ts'
 import { isServiceCaller } from '../_shared/serviceCaller.ts'
 import { getZipCoords, type Coords } from '../_shared/geo.ts'
@@ -353,8 +355,8 @@ serve(async (req: Request) => {
             payoutAmount: job.painter_payout_amount,
             timelineLabel: summary.timelineLabel,
             datesText: describeTiming(job),
-            qa: summary.qa ?? [],
-            conversation: summary.conversation ?? [],
+            qa: cleanScope(summary.qa, summary),
+            conversation: scrubAll(summary.conversation ?? []),
             breakdown: summary.breakdown ?? [],
             inviteUrl,
             unsubscribeUrl,

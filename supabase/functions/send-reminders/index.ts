@@ -22,6 +22,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import { notify } from '../_shared/notify.ts'
+import { expireStaleJobs } from '../_shared/expiry.ts'
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -49,6 +50,9 @@ serve(async (req: Request) => {
       : Promise.resolve()
 
   const counts: Record<string, number> = {}
+
+  // accepted jobs whose agreed start date passed without a deposit expire (painter emailed + notified)
+  counts.expired = await expireStaleJobs(supabase, { supabaseUrl, serviceRoleKey }).catch((e) => { console.error('expiry failed:', e); return 0 })
 
   // deno-lint-ignore no-explicit-any
   const claim = async (jobId: string, kind: string): Promise<boolean> => {

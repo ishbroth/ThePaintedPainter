@@ -6,6 +6,7 @@ import AddToCalendar from '../AddToCalendar';
 import MessageButton from '../messaging/MessageButton';
 import { fmtRange } from '../../lib/dates';
 import { currency } from './money';
+import { CANCEL_REASONS } from '../../lib/cancelReasons';
 import { WORK_WITH_KEY, clearEstimatorSession } from '../../lib/chatEstimator/persistence';
 import { deleteAccountChatState } from '../../lib/chatEstimator/accountPersistence';
 
@@ -56,6 +57,7 @@ const statusColors: Record<string, string> = {
   painter_accepted: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/40',
   confirmed: 'bg-green-500/20 text-green-400 border-green-500/40',
   completed: 'bg-blue-500/20 text-[var(--accent-blue)] border-blue-500/40',
+  expired: 'bg-gray-500/20 text-[var(--text-faint)] border-gray-500/40',
 };
 
 const STEPS = ['Sent', 'Accepted', 'Deposit', 'Done'];
@@ -132,6 +134,8 @@ function CancelRequest({ projectId, onCancelled, painterAccepted = false }: { pr
   const { session } = useAuth();
   const [state, setState] = useState<'idle' | 'confirm' | 'sending'>('idle');
   const [error, setError] = useState('');
+  const [reason, setReason] = useState('');
+  const [remarks, setRemarks] = useState('');
 
   const cancel = async () => {
     if (!session?.access_token) return;
@@ -141,7 +145,7 @@ function CancelRequest({ projectId, onCancelled, painterAccepted = false }: { pr
       const res = await fetch(`${supabaseUrl}/functions/v1/cancel-my-request`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jobId: projectId }),
+        body: JSON.stringify({ jobId: projectId, reason: reason || undefined, remarks: remarks.trim() || undefined }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok || data.code === 'already_cancelled') {
@@ -163,29 +167,51 @@ function CancelRequest({ projectId, onCancelled, painterAccepted = false }: { pr
           onClick={() => setState('confirm')}
           className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--danger)] hover:border-[var(--danger)] transition-colors"
         >
-          Cancel request
+          {painterAccepted ? 'Cancel contract' : 'Cancel request'}
         </button>
+      ) : painterAccepted ? (
+        <div role="dialog" aria-modal="true" aria-label="Cancel contract" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl p-5 shadow-xl">
+            <h3 className="text-[var(--text-primary)] font-semibold text-base mb-1">Are you sure you want to cancel?</h3>
+            <p className="text-xs text-[var(--text-secondary)] mb-3">
+              You have not paid the deposit, so you can cancel now at no cost. We will let your painter know right away, in their inbox and by email, with your apologies.
+            </p>
+            <p className="text-xs font-semibold text-[var(--text-primary)] mb-1.5">Why are you cancelling?</p>
+            <div className="space-y-1.5 mb-3">
+              {Object.entries(CANCEL_REASONS).map(([key, label]) => (
+                <label key={key} className="flex items-start gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                  <input type="radio" name="cancel-reason" value={key} checked={reason === key} onChange={() => setReason(key)} className="mt-0.5" />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+            <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1" htmlFor="cancel-remarks">Anything you would like to add? (optional)</label>
+            <textarea
+              id="cancel-remarks"
+              value={remarks}
+              onChange={(e) => setRemarks(e.target.value.slice(0, 600))}
+              rows={3}
+              className="w-full text-xs rounded-lg border border-[var(--border-strong)] bg-[var(--bg-base)] text-[var(--text-primary)] p-2 mb-3"
+              placeholder="Your painter will see this. Please keep phone numbers and addresses out of it."
+            />
+            {error && <p className="text-xs text-[var(--danger)] mb-2">{error}</p>}
+            <div className="flex items-center gap-2 justify-end">
+              <button type="button" onClick={() => setState('idle')} disabled={state === 'sending'} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--border-strong)] text-[var(--text-primary)] disabled:opacity-50">
+                Keep my booking
+              </button>
+              <button type="button" onClick={cancel} disabled={state === 'sending' || !reason} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--danger)] text-[var(--danger)] disabled:opacity-50">
+                {state === 'sending' ? 'Cancelling…' : 'Yes, cancel contract'}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : (
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs text-[var(--text-secondary)]">
-            {painterAccepted
-              ? "Cancel this request? Nothing has been signed or paid, so you can. We'll let your painter know, with your apologies."
-              : 'Cancel this request? Painters will no longer be able to accept it.'}
-          </span>
-          <button
-            type="button"
-            onClick={cancel}
-            disabled={state === 'sending'}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--danger)] text-[var(--danger)] disabled:opacity-50"
-          >
+          <span className="text-xs text-[var(--text-secondary)]">Cancel this request? Painters will no longer be able to accept it.</span>
+          <button type="button" onClick={cancel} disabled={state === 'sending'} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--danger)] text-[var(--danger)] disabled:opacity-50">
             {state === 'sending' ? 'Cancelling…' : 'Yes, cancel it'}
           </button>
-          <button
-            type="button"
-            onClick={() => setState('idle')}
-            disabled={state === 'sending'}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--border-strong)] text-[var(--text-primary)] disabled:opacity-50"
-          >
+          <button type="button" onClick={() => setState('idle')} disabled={state === 'sending'} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--border-strong)] text-[var(--text-primary)] disabled:opacity-50">
             Keep it
           </button>
         </div>
@@ -290,6 +316,12 @@ export default function ProjectCard({ project, variant, unread = 0, autoOpenMess
         <CancelRequest projectId={project.id} onCancelled={onCancelled} />
       )}
 
+      {project.status === 'expired' && (
+        <p className={`${rule} text-xs text-[var(--text-faint)]`}>
+          This booking expired: the agreed start date passed before the deposit was paid, so it is no longer available. You were not charged. You are welcome to get a new price any time.
+        </p>
+      )}
+
       {project.status === 'needs_new_painter' && (
         <div className={rule}>
           {project.needsNewPainter ? (
@@ -326,8 +358,8 @@ export default function ProjectCard({ project, variant, unread = 0, autoOpenMess
           <div className="mt-2">
             <MessageButton jobId={project.id} role="customer" status={project.status} />
           </div>
-          {/* nothing is signed until the contract is accepted: until then the customer can still walk away (once it is accepted, the painter's own cancellation terms apply) */}
-          {variant === 'request' && !project.contract?.accepted && (
+          {/* until the deposit is paid the customer can still walk away, with a reason; the painter is told by inbox notification and email */}
+          {variant === 'request' && (
             <CancelRequest projectId={project.id} onCancelled={onCancelled} painterAccepted />
           )}
         </div>

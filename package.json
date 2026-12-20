@@ -21,7 +21,8 @@
     "check:estimator": "npx --yes esbuild scripts/estimatorConversations.ts --bundle --platform=node --format=esm --define:import.meta.env={} --log-level=error --outfile=_sim/estimatorConversations.mjs && node _sim/estimatorConversations.mjs",
     "seed:demo": "npx --yes tsx supabase/seed/seedDemoPainters.ts",
     "prerender:painters": "npx --yes tsx scripts/prerenderPainterPages.ts",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check:scrub": "npx --yes esbuild scripts/scrubChecks.ts --bundle --platform=node --format=esm --log-level=error --outfile=_sim/scrubChecks.mjs && node _sim/scrubChecks.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.3",

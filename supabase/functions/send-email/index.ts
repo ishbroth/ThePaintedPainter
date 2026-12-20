@@ -73,6 +73,7 @@ const EMAIL_TYPE_MAP: Record<string, string> = {
   refund_confirmation: 'Your deposit request is settled',
   contract_review_invite: 'How did it go? Tell us about your experience',
   contract_cancelled_painter: 'A contract was cancelled',
+  contract_expired_painter: 'A job expired: the start date passed without a deposit',
   refund_resolved_admin: 'Refund request settled',
 }
 
@@ -805,9 +806,19 @@ ${body}
       return wrap(`
         <p style="margin-top:0;">Hi ${data.ownerName || 'there'},</p>
         <p>We're sorry to tell you that <strong>${data.customerFirstName || 'the customer'}</strong> has decided not to move forward with the <strong>${data.projectLabel || 'painting project'}</strong>${data.zipCode ? ` near ZIP ${data.zipCode}` : ''} at this time. They asked us to pass along their sincere apologies for any inconvenience.</p>
-        <p>Thank you for the time you put into accepting the job and preparing the contract; it was appreciated. Nothing was signed and no deposit was paid, so there is nothing further for you to do. Any dates you were holding for this job are free again.</p>
+        <p>Thank you for the time you put into accepting the job and preparing the contract; it was appreciated. The customer cancelled before paying the deposit, so there is nothing further for you to do. Any dates you were holding for this job are free again.</p>
+        ${data.reasonLabel ? `<p style="margin:0 0 6px;"><strong>Their reason:</strong> ${escapeHtml(String(data.reasonLabel))}</p>` : ''}
+        ${data.remarks ? `<p style="margin:0 0 10px;padding:10px 12px;background:#f9fafb;border-left:4px solid #9ca3af;border-radius:4px;color:#374151;">${escapeHtml(String(data.remarks))}</p>` : ''}
         <p>We'll keep sending jobs your way as customers in your area claim prices.</p>
         ${data.dashboardUrl ? button(data.dashboardUrl, 'Open your dashboard') : ''}
+      `)
+
+    case 'contract_expired_painter':
+      return wrap(`
+        <p style="margin-top:0;">Hi ${escapeHtml(String(data.ownerName || 'there'))},</p>
+        <p>The offer for <strong>${escapeHtml(String(data.customerFirstName || 'the customer'))}</strong>'s <strong>${escapeHtml(String(data.projectLabel || 'painting project'))}</strong>${data.zipCode ? ` near ZIP ${escapeHtml(String(data.zipCode))}` : ''} has <strong>expired</strong>. The agreed start date${data.startDate ? ` (${escapeHtml(String(data.startDate))})` : ''} passed before the customer paid the deposit, so the contract is no longer in effect.</p>
+        <p>There is nothing further for you to do, and any dates you were holding for this job are free again. We'll keep sending jobs your way as customers in your area claim prices.</p>
+        ${data.dashboardUrl ? button(String(data.dashboardUrl), 'Open your dashboard') : ''}
       `)
 
     case 'painter_bad_review_admin': {

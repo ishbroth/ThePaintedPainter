@@ -18,6 +18,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
+import { expireStaleJobs } from '../_shared/expiry.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -74,6 +75,9 @@ serve(async (req: Request) => {
       ? `customer_id.eq.${userId},customer_email.eq.${userEmail}`
       : `customer_id.eq.${userId}`
 
+    // a job whose agreed date passed without a deposit expires now, so the customer never sees it as still open
+    await expireStaleJobs(supabase, { supabaseUrl, serviceRoleKey }).catch((e) => console.error('expiry failed:', e))
+
     const { data: rows, error } = await supabase
       .from('quote_selections')
       .select(`
@@ -86,7 +90,7 @@ serve(async (req: Request) => {
         fallback_token, fallback_expires_at, fallback_suggestions
       `)
       .or(orFilter)
-      .in('status', ['offer_sent', 'searching_painter', 'painter_accepted', 'confirmed', 'completed', 'needs_new_painter'])
+      .in('status', ['offer_sent', 'searching_painter', 'painter_accepted', 'confirmed', 'completed', 'needs_new_painter', 'expired'])
       .order('scheduled_date', { ascending: true, nullsFirst: false })
 
     if (error) throw error

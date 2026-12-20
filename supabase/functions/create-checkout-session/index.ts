@@ -24,6 +24,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import Stripe from 'https://esm.sh/stripe@13.10.0?target=deno'
+import { expireStaleJobs } from '../_shared/expiry.ts'
 import { contractGate } from '../_shared/contractStore.ts'
 import { skipsPayment } from '../_shared/depositBypass.ts'
 import { confirmDepositPaid } from '../_shared/depositPaid.ts'
@@ -62,6 +63,12 @@ serve(async (req: Request) => {
       .maybeSingle()
 
     if (!job) return json({ error: 'This link is invalid.' }, 404)
+    if (job.status === 'painter_accepted') {
+      await expireStaleJobs(supabase, { supabaseUrl, serviceRoleKey }, { jobId: job.id }).catch((e) => console.error('expiry failed:', e))
+      const { data: now } = await supabase.from('quote_selections').select('status').eq('id', job.id).maybeSingle()
+      if (now) job.status = now.status
+    }
+    if (job.status === 'expired') return json({ error: 'This booking expired because the agreed start date passed before the deposit was paid.' }, 410)
     if (job.deposit_status === 'paid' || job.status === 'confirmed') return json({ error: 'This deposit has already been paid.' }, 409)
     if (job.status !== 'painter_accepted' || !job.accepted_by) return json({ error: 'This job isn\'t ready for a deposit.' }, 409)
     if (job.date_state !== 'agreed' || !job.scheduled_date) return json({ error: 'Confirm your dates before paying the deposit.' }, 409)

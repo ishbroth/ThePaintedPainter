@@ -2,6 +2,8 @@
 
 import { notify } from './notify.ts'
 import { conversationNote } from './conversationLog.ts'
+import { scrubAll } from './contactScrub.ts'
+import { cleanScope } from './scopeSummary.ts'
 
 // deno-lint-ignore no-explicit-any
 type Supabase = any
@@ -73,8 +75,8 @@ export async function sendPainterOffer(
         customerPreferredDate: job.customer_preferred_date,
         payoutAmount: job.painter_payout_amount,
         acceptUrl: `${frontendUrl}/painter/accept-job?token=${job.claim_token}&painter_id=${painter.id}`,
-        qa: job.project_summary?.qa ?? [],
-        conversation: job.project_summary?.conversation ?? [],
+        qa: cleanScope(job.project_summary?.qa, job.project_summary),
+        conversation: scrubAll(job.project_summary?.conversation ?? []),
         breakdown: job.project_summary?.breakdown ?? [],
         conversationNote: conversationNote(job.project_summary?.conversation ?? []),
         photos: job.photos ?? [],

@@ -10,6 +10,7 @@
 // General details (rooms, square feet, paint, condition, notes) are always shown. "No", "none", blank and repeated answers never show.
 //
 // Browser copy: src/lib/chatEstimator/scopeSummary.ts. Keep the two identical.
+import { scrubContactInfo } from './contactScrub.ts'
 
 export interface ScopeItem {
   question: string
@@ -146,7 +147,7 @@ export function cleanScope(input: unknown, evidence?: ScopeEvidence, max = 40): 
     const key = question.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
-    out.push({ question: question.slice(0, 200), answer: tidy(answer).slice(0, 400) })
+    out.push({ question: question.slice(0, 200), answer: scrubContactInfo(tidy(answer).slice(0, 400)) })
     if (out.length >= max) break
   }
   return out

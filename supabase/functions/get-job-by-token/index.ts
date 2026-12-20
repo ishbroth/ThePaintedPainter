@@ -17,6 +17,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import { availableCredit } from '../_shared/credits.ts'
 import { applyCreditToDeposit } from '../_shared/creditMath.ts'
 import { describeTiming } from '../_shared/offers.ts'
+import { expireStaleJobs } from '../_shared/expiry.ts'
 import { contractGate } from '../_shared/contractStore.ts'
 
 const corsHeaders = {
@@ -49,6 +50,14 @@ serve(async (req: Request) => {
       .maybeSingle()
 
     if (error || !job) return json({ error: 'Job not found' }, 404)
+    if (job.status === 'painter_accepted') {
+      await expireStaleJobs(supabase, { supabaseUrl, serviceRoleKey }, { jobId: job.id }).catch((e) => console.error('expiry failed:', e))
+      const { data: now } = await supabase.from('quote_selections').select('status').eq('id', job.id).maybeSingle()
+      if (now) job.status = now.status
+    }
+    if (job.status === 'expired' || job.status === 'cancelled') {
+      return json({ error: job.status === 'expired' ? 'This booking expired because the agreed start date passed before the deposit was paid. You are welcome to get a new price any time.' : 'This job was cancelled.', code: job.status }, 410)
+    }
     if (!job.accepted_by) return json({ error: 'No painter has accepted this job yet' }, 409)
 
     const paid = job.deposit_status === 'paid'

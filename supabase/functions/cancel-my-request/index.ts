@@ -16,6 +16,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import { notify } from '../_shared/notify.ts'
+import { CANCEL_REASONS, cleanCancelReason, cleanRemarks } from '../_shared/cancelReasons.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -47,8 +48,10 @@ serve(async (req: Request) => {
     const userId = userData.user.id
     const userEmail = userData.user.email_confirmed_at ? userData.user.email?.toLowerCase() : undefined
 
-    const { jobId } = await req.json() as { jobId?: string }
+    const { jobId, reason: rawReason, remarks: rawRemarks } = await req.json() as { jobId?: string; reason?: unknown; remarks?: unknown }
     if (!jobId) return json({ error: 'Missing jobId' }, 400)
+    const reason = cleanCancelReason(rawReason)
+    const remarks = cleanRemarks(rawRemarks)
 
     const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } })
     const { data: job } = await supabase
@@ -67,17 +70,15 @@ serve(async (req: Request) => {
     if (!CANCELLABLE.includes(job.status) && !heldByPainter) {
       return json({ error: 'This job is already booked with a painter, so it can no longer be cancelled from here. Contact your painter about their cancellation terms.', code: 'not_cancellable' }, 409)
     }
-    if (heldByPainter) {
-      const { data: versions } = await supabase.from('job_contracts').select('id, status').eq('job_id', job.id)
-      if (job.deposit_status === 'paid' || (versions ?? []).some((v: { status: string }) => v.status === 'accepted')) {
-        return json({ error: 'You have already accepted the contract for this job, so it can no longer be cancelled from here. Contact your painter about their cancellation terms.', code: 'not_cancellable' }, 409)
-      }
+    // Until the deposit is paid the customer may walk away, even with the contract accepted (the deposit is what makes it binding).
+    if (heldByPainter && job.deposit_status === 'paid') {
+      return json({ error: 'The deposit for this job is paid, so it can no longer be cancelled from here. Use "Contract cancelled?" or contact your painter about their cancellation terms.', code: 'not_cancellable' }, 409)
     }
 
     // The status is checked again in the update itself, so a painter accepting (or a customer paying) at the same moment can't be overwritten.
     const { data: updated, error } = await supabase
       .from('quote_selections')
-      .update({ status: 'cancelled', fallback_token: null, fallback_expires_at: null, fallback_suggestions: null })
+      .update({ status: 'cancelled', cancel_reason: reason, cancel_remarks: remarks, fallback_token: null, fallback_expires_at: null, fallback_suggestions: null })
       .eq('id', job.id)
       .eq('status', job.status)
       .select('id')
@@ -90,7 +91,7 @@ serve(async (req: Request) => {
       const now = new Date().toISOString()
       // the contract that was waiting is closed, so nobody can accept it afterwards
       await supabase.from('job_contracts').update({ status: 'declined', responded_at: now, updated_at: now, customer_note: 'The customer cancelled the request.' }).eq('job_id', job.id).eq('status', 'sent')
-      await supabase.from('job_contracts').update({ status: 'superseded', updated_at: now }).eq('job_id', job.id).eq('status', 'draft')
+      await supabase.from('job_contracts').update({ status: 'superseded', updated_at: now }).eq('job_id', job.id).in('status', ['draft', 'accepted'])
 
       const { data: painter } = await supabase.from('painters').select('email, owner_name, company_name, user_id').eq('id', job.accepted_by).maybeSingle()
       if (painter?.email) {
@@ -105,6 +106,8 @@ serve(async (req: Request) => {
               customerFirstName: String(job.customer_name ?? '').trim().split(/\s+/)[0] || 'The customer',
               projectLabel: job.phase_label || 'painting project',
               zipCode: job.quote_zip,
+              reasonLabel: reason ? CANCEL_REASONS[reason] : null,
+              remarks,
               dashboardUrl: `${Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'}/painter/dashboard`,
             },
           }),
@@ -112,7 +115,7 @@ serve(async (req: Request) => {
       }
       await notify(supabase, {
         userId: painter?.user_id, type: 'request_cancelled', title: 'The customer is not moving forward',
-        body: 'They have decided not to go ahead with this project at this time. Nothing was signed and no deposit was paid.', link: '/painter/dashboard',
+        body: `They cancelled before paying the deposit, so the dates are free again.${reason ? ` Reason: ${CANCEL_REASONS[reason]}.` : ''}${remarks ? ` They wrote: "${remarks}"` : ''}`, link: '/painter/dashboard',
       })
     }
     return json({ success: true })

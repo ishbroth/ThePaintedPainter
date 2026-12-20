@@ -30,6 +30,7 @@ import { notify } from '../_shared/notify.ts'
 import { describeTiming } from '../_shared/offers.ts'
 import { estimateWorkingDays } from '../_shared/duration.ts'
 import { cleanScope } from '../_shared/scopeSummary.ts'
+import { scrubAll } from '../_shared/contactScrub.ts'
 
 function htmlPage(title: string, message: string, tone: 'success' | 'error'): Response {
   const color = tone === 'success' ? '#2563eb' : '#dc2626'
@@ -145,7 +146,7 @@ serve(async (req: Request) => {
         timing: describeTiming(job),
         estimatedDays: estimateWorkingDays(Number(job.guaranteed_price) || 0, claimer.crew_size),
         qa: cleanScope(summary.qa, summary),
-        conversation: summary.conversation ?? [],
+        conversation: scrubAll(summary.conversation ?? []),
         breakdown: summary.breakdown ?? [],
         conversationNote: conversationNote(summary.conversation ?? []),
         photos: job.photos ?? [],

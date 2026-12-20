@@ -4,6 +4,8 @@
 // browser, the painter can read it and decide for themselves. The same word lists as the browser's conversationReview.ts apply
 // when a price is claimed, so a claim can't be pushed through by skipping the browser.
 
+import { scrubContactInfo } from './contactScrub.ts'
+
 const MAX_MESSAGES = 80
 const MAX_LENGTH = 500
 
@@ -39,7 +41,7 @@ export function cleanConversation(input: unknown): string[] {
   if (!Array.isArray(input)) return []
   return input
     .filter((m): m is string => typeof m === 'string')
-    .map((m) => m.replace(/\s+/g, ' ').trim().slice(0, MAX_LENGTH))
+    .map((m) => scrubContactInfo(m.replace(/\s+/g, ' ').trim().slice(0, MAX_LENGTH)))
     .filter(Boolean)
     .slice(-MAX_MESSAGES)
 }

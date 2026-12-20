@@ -280,7 +280,7 @@ const customerFor = (n: number): DemoCustomer => {
 
 const PHASES = ['Interior repaint', 'Exterior repaint', 'Kitchen cabinets', 'Living room and hallway', 'Whole-home interior', 'Trim and doors', 'Bedrooms'];
 
-type JobStatus = 'offer_sent' | 'painter_accepted' | 'confirmed' | 'completed';
+type JobStatus = 'offer_sent' | 'painter_accepted' | 'confirmed' | 'completed' | 'expired';
 
 interface JobSpec {
   key: string;
@@ -304,6 +304,8 @@ const JOBS: JobSpec[] = [
   { key: 'acc-2', status: 'painter_accepted', customer: 3, price: 3200, phase: PHASES[4], dateState: 'painter_offered', daysAhead: 16, length: 4 },
   { key: 'acc-3', status: 'painter_accepted', customer: 4, price: 2250, phase: PHASES[6], dateState: 'customer_countered', daysAhead: 22, length: 3 },
   { key: 'acc-4', status: 'painter_accepted', customer: 5, price: 2800, phase: PHASES[5], dateState: 'agreed', daysAhead: 12, length: 3 },
+  // agreed dates that passed with no deposit: shows as Expired on the customer's dashboard
+  { key: 'exp-1', status: 'expired', customer: 10, price: 2100, phase: PHASES[2], dateState: 'agreed', daysAhead: -5, length: 2 },
   // confirmed and on the calendar
   { key: 'conf-1', status: 'confirmed', customer: 6, price: 3900, phase: PHASES[4], daysAhead: 3, length: 4 },
   { key: 'conf-2', status: 'confirmed', customer: 7, price: 1750, phase: PHASES[2], daysAhead: 9, length: 2 },
@@ -410,6 +412,12 @@ async function seedFlagshipJobs(p: RosterEntry, userId: string, index: number) {
         row.scheduled_end_date = end;
         row.date_confirmed_at = timestampDaysAgo(1);
       }
+    }
+    if (j.status === 'expired' && start && end) {
+      row.scheduled_date = start;
+      row.scheduled_end_date = end;
+      row.date_confirmed_at = timestampDaysAgo(12);
+      row.cancel_reason = 'expired';
     }
     if (j.status === 'confirmed' && start && end) {
       row.scheduled_date = start;
