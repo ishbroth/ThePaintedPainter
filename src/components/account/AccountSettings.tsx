@@ -181,7 +181,7 @@ export default function AccountSettings() {
       <div className="bg-[var(--bg-surface)] border border-red-900/50 rounded-xl p-6">
         <h2 className="text-lg font-semibold text-[var(--danger)] mb-2">Delete account</h2>
         <p className="text-sm text-[var(--text-secondary)] mb-4">
-          This permanently deletes your login and profile. Records of completed, paid jobs are kept for both sides' history. You can't delete while a job is in progress.
+          This permanently deletes your login and profile, and every location on your account (to remove just one location, use "Delete this location" on its profile). Records of completed, paid jobs are kept for both sides' history. You can't delete while a job is in progress.
         </p>
         {showDelete ? (
           <div className="bg-red-900/20 border border-red-800 rounded-lg p-4 space-y-3">

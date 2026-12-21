@@ -10,7 +10,7 @@ import CredentialsEditor, { CREDENTIAL_COLUMNS, toCredentials } from '../../comp
 import PortfolioStrip from '../../components/painter/PortfolioStrip';
 import BookedPreference from '../../components/painter/BookedPreference';
 import LocationSwitcher from '../../components/painter/LocationSwitcher';
-import { useLocations, locationLabel, locationsChanged } from '../../lib/painterLocations';
+import { useLocations, locationLabel, locationsChanged, chooseLocation } from '../../lib/painterLocations';
 import EditRow, { editInput } from '../../components/painter/EditRow';
 import { formatPhone } from '../../lib/formatPhone';
 import AddressField from '../../components/AddressField';
@@ -315,6 +315,8 @@ export default function PainterProfile() {
         </ul>
       </Card>
 
+      {locations.length > 1 && <DeleteLocation row={row} />}
+
       <FaceIdSettings />
       <button
         type="button"
@@ -323,6 +325,56 @@ export default function PainterProfile() {
       >
         Sign out
       </button>
+    </div>
+  );
+}
+
+/** "Delete this location": asks first, refuses while a job is in progress, and leaves the other locations (and the account) alone. */
+function DeleteLocation({ row }: { row: PainterRow }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const name = locationLabel({ ...row, location_name: row.location_name });
+
+  const remove = async () => {
+    setBusy(true);
+    setError('');
+    const { data, error: fnError } = await supabase.functions.invoke('delete-painter-location', { body: { painterId: row.id } });
+    if (fnError || data?.error) {
+      let message = data?.error as string | undefined;
+      if (!message && fnError && 'context' in fnError) {
+        try { message = (await (fnError as { context: Response }).context.json()).error; } catch { /* generic message below */ }
+      }
+      setError(message || 'We could not delete that location. Please try again.');
+      setBusy(false);
+      return;
+    }
+    chooseLocation(data.nextId); // show one of the locations that is left
+  };
+
+  return (
+    <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-2">
+      {asking ? (
+        <>
+          <p className="text-xs font-semibold text-[var(--text-primary)] mb-1">Delete {name}?</p>
+          <p className="text-[11px] text-[var(--text-secondary)] mb-2">
+            This location, its calendar, photos and pricing answers are removed and it stops receiving jobs. Your other locations and your account are not affected. This cannot be undone.
+          </p>
+          {error && <p className="text-xs text-[var(--danger)] mb-2">{error}</p>}
+          <div className="flex gap-2">
+            <button type="button" onClick={remove} disabled={busy} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--danger)] text-[var(--danger)] disabled:opacity-50">
+              {busy ? 'Deleting…' : 'Yes, delete this location'}
+            </button>
+            <button type="button" onClick={() => { setAsking(false); setError(''); }} disabled={busy} className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-[var(--border-strong)] text-[var(--text-primary)] disabled:opacity-50">
+              Keep it
+            </button>
+          </div>
+        </>
+      ) : (
+        <button type="button" onClick={() => setAsking(true)} className="text-xs font-semibold text-[var(--danger)]">
+          Delete this location
+        </button>
+      )}
     </div>
   );
 }

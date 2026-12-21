@@ -74,6 +74,7 @@ export function useLocations(): LocationState {
       .from('painters')
       .select('id, company_name, location_name, street_address, city, state, zip_code, status, parent_painter_id, created_at')
       .eq('user_id', user.id)
+      .neq('status', 'closed') // a deleted location is gone from the list
       .order('created_at', { ascending: true })
       .then(({ data }) => {
         if (!live) return;

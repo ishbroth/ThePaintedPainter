@@ -15,7 +15,7 @@ export interface OwnedPainter {
 /** Every painters row of this login, the first location first. */
 export async function ownedPainters(supabase: Supabase, userId: string, columns: string): Promise<OwnedPainter[]> {
   const cols = `${columns}, id, user_id, parent_painter_id, status`
-  const { data } = await supabase.from('painters').select(cols).eq('user_id', userId).order('created_at', { ascending: true })
+  const { data } = await supabase.from('painters').select(cols).eq('user_id', userId).neq('status', 'closed').order('created_at', { ascending: true })
   const rows = (data ?? []) as OwnedPainter[]
   return rows.sort((a, b) => Number(a.parent_painter_id !== null) - Number(b.parent_painter_id !== null))
 }
