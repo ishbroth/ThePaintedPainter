@@ -248,7 +248,7 @@ export async function rankPainters(
     .order('created_at', { ascending: false })
   for (const row of portfolio ?? []) {
     const list = photos.get(row.painter_id) ?? []
-    if (list.length < MAX_PHOTOS_PER_CARD) list.push(`${supabaseUrl}/storage/v1/object/public/painter-portfolio/${row.storage_path}`)
+    if (list.length < MAX_PHOTOS_PER_CARD) list.push(/^https?:\/\//.test(row.storage_path) ? row.storage_path : `${supabaseUrl}/storage/v1/object/public/painter-portfolio/${row.storage_path}`)
     photos.set(row.painter_id, list)
   }
 

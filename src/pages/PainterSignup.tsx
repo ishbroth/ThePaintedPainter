@@ -397,6 +397,38 @@ const styles = {
 // Component
 // ---------------------------------------------------------------------------
 
+/** "Multiple locations?" under the address while signing up: the answer opens when hovered, focused or tapped. */
+function MultipleLocationsHint() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div style={{ position: 'relative', marginTop: 6 }}>
+      <span
+        role="button"
+        tabIndex={0}
+        aria-describedby="multiple-locations-tip"
+        aria-expanded={open}
+        onMouseEnter={() => setOpen(true)}
+        onMouseLeave={() => setOpen(false)}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onClick={() => setOpen((v) => !v)}
+        style={{ fontSize: '0.78rem', color: 'var(--accent-blue)', cursor: 'help', textDecoration: 'underline dotted' }}
+      >
+        Multiple locations?
+      </span>
+      {open && (
+        <div
+          id="multiple-locations-tip"
+          role="tooltip"
+          style={{ position: 'absolute', left: 0, top: '100%', marginTop: 4, zIndex: 20, maxWidth: 300, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border-strong)', background: 'var(--bg-surface)', color: 'var(--text-primary)', fontSize: '0.78rem', lineHeight: 1.4, boxShadow: '0 4px 14px rgba(0,0,0,0.25)' }}
+        >
+          You can add other locations from your profile after setup! Please use your primary location address here.
+        </div>
+      )}
+    </div>
+  );
+}
+
 const PainterSignup = () => {
   const [currentStep, setCurrentStep] = useState(1);
   // An invitation email (a free job near the company) links here with the company's name and email already filled in
@@ -810,6 +842,7 @@ const PainterSignup = () => {
           style={{ ...styles.input, ...(errors.streetAddress ? styles.inputError : {}) }}
         />
         {errors.streetAddress && <p style={styles.errorText}>{errors.streetAddress}</p>}
+        <MultipleLocationsHint />
       </div>
 
       <div style={styles.grid2}>

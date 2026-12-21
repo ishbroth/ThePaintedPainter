@@ -19,6 +19,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import { buildReviewUrl, ADMIN_EMAIL } from '../_shared/adminLink.ts'
 import { notify } from '../_shared/notify.ts'
 import { ownedPainters } from '../_shared/painterAccount.ts'
+import { adjustedAnswers } from '../_shared/marketAdjust.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -100,6 +101,8 @@ serve(async (req: Request) => {
       verified: false,
       application_tasks: [],
     })
+    // the scenario answers were given for the first location's market: re-express them for this one (same ZIP market = unchanged)
+    Object.assign(row, adjustedAnswers(first, zip))
     if (licenseNumber || licenseState) {
       Object.assign(row, { has_license: true, license_number: licenseNumber || first.license_number, license_state: licenseState || first.license_state })
     }
