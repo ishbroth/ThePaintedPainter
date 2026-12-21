@@ -3,6 +3,7 @@
 import { notify } from './notify.ts'
 import { conversationNote } from './conversationLog.ts'
 import { scrubAll } from './contactScrub.ts'
+import { offerLocationLabel } from './locationLabel.ts'
 import { cleanScope } from './scopeSummary.ts'
 
 // deno-lint-ignore no-explicit-any
@@ -53,10 +54,11 @@ export async function sendPainterOffer(
 ): Promise<void> {
   const frontendUrl = Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'
   const first = job.customer_name.trim().split(/\s+/)[0] || 'A customer'
+  const locationLabel = await offerLocationLabel(supabase, painter)
   await notify(supabase, {
     userId: painter.user_id,
     type: 'new_offer',
-    title: 'New job offer in your area',
+    title: locationLabel ? `New job offer for your ${locationLabel} location` : 'New job offer in your area',
     body: `Payout ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(job.painter_payout_amount ?? 0)} · ZIP ${job.quote_zip}`,
     link: '/painter/projects',
   })
@@ -68,6 +70,7 @@ export async function sendPainterOffer(
       type: 'job_offer_available',
       data: {
         customerFirstName: first,
+        locationLabel,
         zipCode: job.quote_zip,
         timelineLabel: job.project_summary?.timelineLabel ?? describeTiming(job),
         datesText: describeTiming(job),

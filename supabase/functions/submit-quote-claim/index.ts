@@ -27,6 +27,7 @@ import { cleanConversation, conversationRejected, conversationNote } from '../_s
 import { painterBreakdown } from '../_shared/priceBreakdown.ts'
 import { cleanScope } from '../_shared/scopeSummary.ts'
 import { ADMIN_EMAIL } from '../_shared/adminLink.ts'
+import { offerLocationLabel } from '../_shared/locationLabel.ts'
 import { marketNeedsPainters } from '../_shared/networkTarget.ts'
 
 const formatUsd = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n)
@@ -391,8 +392,9 @@ serve(async (req: Request) => {
 
     const emailResults = await Promise.allSettled(
       notifiedPainters.map(async (painter) => {
+        const locationLabel = await offerLocationLabel(supabase, painter)
         await notify(supabase, {
-          userId: painter.user_id, type: 'new_offer', title: 'New job offer in your area',
+          userId: painter.user_id, type: 'new_offer', title: locationLabel ? `New job offer for your ${locationLabel} location` : 'New job offer in your area',
           body: `Payout ${new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(painterPayoutAmount)} · ZIP ${quoteZip}`,
           link: '/painter/projects',
         })
@@ -407,6 +409,7 @@ serve(async (req: Request) => {
             type: 'job_offer_available',
             data: {
               customerFirstName,
+              locationLabel,
               zipCode: quoteZip,
               timelineLabel,
               datesText: describeTiming({ customer_start_date: claimTiming.startDate, customer_end_date: claimTiming.endDate, dates_flexible: claimTiming.flexible, timeline: claimTiming.timeline, customer_preferred_date: preferredDate || null }),

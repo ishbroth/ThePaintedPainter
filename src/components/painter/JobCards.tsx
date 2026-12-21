@@ -23,6 +23,8 @@ export interface Offer {
   phaseLabel: string | null;
   photos: JobPhoto[];
   acceptUrl: string;
+  /** Which of the painter's locations the offer is for; only when they have locations in more than one metro. */
+  locationLabel?: string | null;
 }
 
 export interface Job {
@@ -83,6 +85,7 @@ export function OfferCard({ offer }: { offer: Offer }) {
         <p style={{ color: 'var(--text-primary)', fontWeight: 600, fontSize: '0.9rem', margin: '0 0 2px' }}>
           {offer.phaseLabel || 'Painting job'}{offer.zip ? ` · ${offer.zip}` : ''}
         </p>
+        {offer.locationLabel && <p style={{ ...small, color: 'var(--accent-blue)', fontWeight: 600 }}>For your {offer.locationLabel} location</p>}
         <p style={{ ...small, color: 'var(--text-faint)' }}>
           {offer.customerTiming || offer.timelineLabel || 'Timing open'}
           {offer.estimatedDays ? ` · ~${offer.estimatedDays} day${offer.estimatedDays === 1 ? '' : 's'}` : ''}

@@ -486,6 +486,7 @@ ${body}
         : ''
 
       return wrap(`
+        ${data.locationLabel ? `<p style="margin:0 0 8px;padding:8px 10px;background:#eff6ff;border-left:4px solid #2563eb;border-radius:4px;">This offer is for your <strong>${escapeHtml(String(data.locationLabel))}</strong> location.</p>` : ''}
         <p>A customer near <strong>${escapeHtml(data.zipCode) || 'your area'}</strong> is looking for a painter.</p>
         <p>
           Customer: <strong>${escapeHtml(data.customerFirstName) || 'A customer'}</strong><br />

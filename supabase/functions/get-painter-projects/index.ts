@@ -21,6 +21,7 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import { describeTiming } from '../_shared/offers.ts'
 import { ownedPainters, chooseLocations } from '../_shared/painterAccount.ts'
+import { pickLocationLabel } from '../_shared/locationLabel.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -70,7 +71,7 @@ serve(async (req: Request) => {
     })
 
     // one location (?painter_id=<id>), or all of them (?painter_id=all); the first location when nothing is asked for
-    const owned = await ownedPainters(supabase, userData.user.id, 'company_name, verified')
+    const owned = await ownedPainters(supabase, userData.user.id, 'company_name, verified, location_name, city, state, zip_code, latitude, longitude')
     const locations = chooseLocations(owned, new URL(req.url).searchParams.get('painter_id'))
     if (locations.length === 0) return jsonError('No painter profile found for this account', 403)
     const painter = locations[0] as typeof locations[0] & { company_name: string; verified: boolean }
@@ -99,8 +100,10 @@ serve(async (req: Request) => {
     if (offersRes.error) throw offersRes.error
     if (acceptedRes.error) throw acceptedRes.error
 
+    const approvedRows = owned.filter((l) => l.status === 'approved') as unknown as Parameters<typeof pickLocationLabel>[0]
     const shapeOffer = (r: Record<string, unknown>) => ({
       id: r.id,
+      locationLabel: pickLocationLabel(approvedRows, locationOf([...(((r.notified_painters as string[] | null) ?? [])), String(r.selected_painter_id ?? '')])),
       zip: r.quote_zip,
       payoutAmount: r.painter_payout_amount,
       timelineLabel: (r.project_summary as { timelineLabel?: string } | null)?.timelineLabel ?? null,
