@@ -81,6 +81,7 @@ serve(async (req: Request) => {
       .from('reviews')
       .insert({
         painter_id: painter.user_id,
+        painter_row_id: painter.id, // the location that did the job
         customer_id: job.customer_id,
         project_id: job.id,
         rating,
@@ -102,7 +103,7 @@ serve(async (req: Request) => {
 
     // Tell the painter: email + in-app/push. Best effort — the review is already saved.
     try {
-      const { data: all } = await supabase.from('reviews').select('rating').eq('painter_id', painter.user_id)
+      const { data: all } = await supabase.from('reviews').select('rating').eq('painter_row_id', painter.id)
       const count = all?.length ?? 0
       const avg = count ? all!.reduce((sum, r) => sum + r.rating, 0) / count : rating
 

@@ -20,6 +20,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import { describeTiming } from '../_shared/offers.ts'
+import { ownedPainters, chooseLocations } from '../_shared/painterAccount.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -34,7 +35,7 @@ function jsonError(message: string, status: number) {
 }
 
 const JOB_COLUMNS = `
-  id, status, quote_zip, guaranteed_price, selected_painter_price, painter_payout_amount,
+  id, status, quote_zip, accepted_by, notified_painters, selected_painter_id, guaranteed_price, selected_painter_price, painter_payout_amount,
   customer_name, customer_email, customer_phone,
   customer_street_address, customer_city, customer_state,
   scheduled_date, customer_preferred_date, phase_label, parent_quote_id,
@@ -68,32 +69,31 @@ serve(async (req: Request) => {
       auth: { autoRefreshToken: false, persistSession: false },
     })
 
-    const { data: painter, error: painterError } = await supabase
-      .from('painters')
-      .select('id, company_name, status, verified')
-      .eq('user_id', userData.user.id)
-      .maybeSingle()
-
-    if (painterError || !painter) return jsonError('No painter profile found for this account', 403)
+    // one location (?painter_id=<id>), or all of them (?painter_id=all); the first location when nothing is asked for
+    const owned = await ownedPainters(supabase, userData.user.id, 'company_name, verified')
+    const locations = chooseLocations(owned, new URL(req.url).searchParams.get('painter_id'))
+    if (locations.length === 0) return jsonError('No painter profile found for this account', 403)
+    const painter = locations[0] as typeof locations[0] & { company_name: string; verified: boolean }
+    const ids = locations.map((l) => l.id)
+    const locationOf = (jobPainterIds: string[]) => jobPainterIds.find((id) => ids.includes(id)) ?? painter.id
 
     const [offersRes, acceptedRes, ratingRes] = await Promise.all([
       supabase
         .from('quote_selections')
         .select(JOB_COLUMNS)
         .eq('status', 'offer_sent')
-        .or(`selected_painter_id.eq.${painter.id},notified_painters.cs.{${painter.id}}`)
+        .or(`selected_painter_id.in.(${ids.join(',')}),notified_painters.ov.{${ids.join(',')}}`)
         .order('offer_sent_at', { ascending: false }),
       supabase
         .from('quote_selections')
         .select(JOB_COLUMNS)
-        .eq('accepted_by', painter.id)
+        .in('accepted_by', ids)
         .in('status', ['painter_accepted', 'confirmed', 'completed'])
         .order('scheduled_date', { ascending: true, nullsFirst: false }),
       supabase
         .from('painter_ratings')
         .select('avg_rating, review_count')
-        .eq('painter_id', painter.id)
-        .maybeSingle(),
+        .in('painter_id', ids),
     ])
 
     if (offersRes.error) throw offersRes.error
@@ -112,7 +112,7 @@ serve(async (req: Request) => {
       photos: r.photos ?? [],
       // The painter is authenticated and already filtered to offers sent to them,
       // so they can accept straight from the dashboard.
-      acceptUrl: `${Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'}/painter/accept-job?token=${r.claim_token}&painter_id=${painter.id}`,
+      acceptUrl: `${Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'}/painter/accept-job?token=${r.claim_token}&painter_id=${locationOf([...(((r.notified_painters as string[] | null) ?? [])), String(r.selected_painter_id ?? '')])}`,
     })
 
     // Customer contact details (and the full address) are released only once the deposit is paid. Until then the painter
@@ -140,7 +140,7 @@ serve(async (req: Request) => {
       acceptedAt: r.accepted_at,
       photos: r.photos ?? [],
       setDateUrl: r.status === 'painter_accepted'
-        ? `${Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'}/painter/availability?token=${r.claim_token}&painter_id=${painter.id}`
+        ? `${Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'}/painter/availability?token=${r.claim_token}&painter_id=${r.accepted_by ?? painter.id}`
         : null,
       scheduledEndDate: r.scheduled_end_date,
       dateState: r.date_state,
@@ -167,19 +167,24 @@ serve(async (req: Request) => {
     const confirmed = accepted.filter((j) => j.status === 'painter_accepted' || j.status === 'confirmed')
     const completed = accepted.filter((j) => j.status === 'completed')
 
+    const ratingTotals = ((ratingRes.data ?? []) as { avg_rating: number; review_count: number }[]).reduce(
+      (t, r) => ({ sum: t.sum + Number(r.avg_rating) * r.review_count, count: t.count + r.review_count }), { sum: 0, count: 0 })
+
     const totalEarnings = completed.reduce((sum, j) => sum + (Number(j.payoutAmount) || 0), 0)
 
     return new Response(
       JSON.stringify({
         companyName: painter.company_name,
+        locationId: ids.length === 1 ? painter.id : 'all',
         // Paused / unapproved painters see no new offers.
-        offers: painter.status === 'approved' && painter.verified ? (offersRes.data ?? []).map(shapeOffer) : [],
+        offers: locations.some((l) => l.status === 'approved' && (l as { verified?: boolean }).verified) ? (offersRes.data ?? []).map(shapeOffer) : [],
         confirmed,
         completed,
         totalEarnings,
         rating: {
-          avgRating: ratingRes.data?.avg_rating ?? 0,
-          reviewCount: ratingRes.data?.review_count ?? 0,
+          // several locations: the average across all their reviews
+          avgRating: ratingTotals.count ? Math.round((ratingTotals.sum / ratingTotals.count) * 10) / 10 : 0,
+          reviewCount: ratingTotals.count,
         },
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },

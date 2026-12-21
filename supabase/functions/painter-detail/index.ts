@@ -67,7 +67,7 @@ serve(async (req: Request) => {
       ? await supabase
           .from('reviews')
           .select('rating, title, body, customer_name, created_at, photos')
-          .eq('painter_id', p.user_id)
+          .eq('painter_row_id', p.id)
           .order('created_at', { ascending: false })
       : { data: [] as { rating: number; title: string | null; body: string | null; customer_name: string | null; created_at: string; photos: { url: string }[] | null }[] }
 

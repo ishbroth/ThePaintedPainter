@@ -56,6 +56,7 @@ serve(async (req: Request) => {
       .from('painters')
       .select('id, company_name, email, status, application_tasks, admin_message, last_reminder_at')
       .eq('user_id', userId)
+      .is('parent_painter_id', null) // the login's first location carries the application
       .maybeSingle()
     if (!painter) return json({ error: 'No painter application found for this account' }, 404)
 

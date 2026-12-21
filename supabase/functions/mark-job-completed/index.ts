@@ -61,13 +61,13 @@ serve(async (req: Request) => {
       auth: { autoRefreshToken: false, persistSession: false },
     })
 
-    const { data: painter, error: painterError } = await supabase
+    // every location the login owns: the job is completed by whichever of them accepted it
+    const { data: painterRows, error: painterError } = await supabase
       .from('painters')
       .select('id, user_id, company_name')
       .eq('user_id', userData.user.id)
-      .maybeSingle()
-
-    if (painterError || !painter) return jsonError('No painter profile found for this account', 403)
+    const owned = (painterRows ?? []) as { id: string; user_id: string; company_name: string }[]
+    if (painterError || owned.length === 0) return jsonError('No painter profile found for this account', 403)
 
     const { data: job, error: updateError } = await supabase
       .from('quote_selections')
@@ -77,13 +77,14 @@ serve(async (req: Request) => {
         review_requested_at: new Date().toISOString(),
       })
       .eq('id', jobId)
-      .eq('accepted_by', painter.id)
+      .in('accepted_by', owned.map((p) => p.id))
       .eq('status', 'confirmed')
-      .select('id, customer_id, customer_email, customer_name, phase_label, guaranteed_price, selected_painter_price, review_token, customer_confirm_token')
+      .select('id, accepted_by, customer_id, customer_email, customer_name, phase_label, guaranteed_price, selected_painter_price, review_token, customer_confirm_token')
       .maybeSingle()
 
     if (updateError) throw updateError
     if (!job) return jsonError('Job not found, not yours, or not in a completable state', 404)
+    const painter = owned.find((p) => p.id === job.accepted_by) ?? owned[0]
 
     try {
       await awardAchievements(supabase, painter)

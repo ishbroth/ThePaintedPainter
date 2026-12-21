@@ -79,11 +79,11 @@ serve(async (req: Request) => {
     if (!includeDemo) painterQuery = painterQuery.eq('is_demo', false)
     const { data: painterRows } = await painterQuery
     const painters = (painterRows ?? []) as { id: string; user_id: string; company_name: string; city: string | null; state: string | null }[]
-    const byUser = new Map(painters.map((p) => [p.user_id, p]))
+    const byUser = new Map(painters.map((p) => [p.id, p]))
 
-    const userIds = painters.map((p) => p.user_id)
+    const userIds = painters.map((p) => p.id)
     const { data: reviewRows } = userIds.length
-      ? await supabase.from('reviews').select('id, painter_id, rating, title, body, customer_name').in('painter_id', userIds).gte('rating', 4).not('body', 'is', null).limit(1500)
+      ? await supabase.from('reviews').select('id, painter_id:painter_row_id, rating, title, body, customer_name').in('painter_row_id', userIds).gte('rating', 4).not('body', 'is', null).limit(1500)
       : { data: [] as never[] }
     const reviews = (reviewRows ?? []) as { id: string; painter_id: string; rating: number; title: string | null; body: string | null; customer_name: string | null }[]
 

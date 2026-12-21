@@ -58,13 +58,16 @@ serve(async (req: Request) => {
 
     const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } })
 
-    const { data: painter } = await supabase.from('painters').select('id').eq('user_id', user.id).maybeSingle()
+    // every location the login owns (the first one and any added later)
+    const { data: painterRows } = await supabase.from('painters').select('id').eq('user_id', user.id)
+    const painters = (painterRows ?? []) as { id: string }[]
+    const painter = painters[0] ?? null
 
     // Block while a job is in progress.
     const activeStatuses = ['painter_accepted', 'confirmed']
     if (painter) {
       const { count } = await supabase.from('quote_selections').select('id', { count: 'exact', head: true })
-        .eq('accepted_by', painter.id).in('status', activeStatuses)
+        .in('accepted_by', painters.map((p) => p.id)).in('status', activeStatuses)
       if ((count ?? 0) > 0) return json({ error: 'You have jobs in progress. Finish or hand them off before deleting your account.' }, 409)
     }
     const { count: customerActive } = await supabase.from('quote_selections').select('id', { count: 'exact', head: true })
@@ -77,15 +80,16 @@ serve(async (req: Request) => {
 
     // Painter side: anonymize + close the company record, remove their files.
     if (painter) {
-      await supabase.from('painter_portfolio').delete().eq('painter_id', painter.id)
+      await supabase.from('painter_portfolio').delete().in('painter_id', painters.map((p) => p.id))
       for (const bucket of ['painter-portfolio', 'painter-documents']) {
         const { data: files } = await supabase.storage.from(bucket).list(user.id, { limit: 1000 })
         if (files && files.length > 0) await supabase.storage.from(bucket).remove(files.map((f) => `${user.id}/${f.name}`))
       }
+      for (const loc of painters) {
       const { error: anonError } = await supabase.from('painters').update({
         company_name: 'Former painter',
         owner_name: '',
-        email: `deleted-${painter.id}@invalid.example`,
+        email: `deleted-${loc.id}@invalid.example`,
         phone: '',
         street_address: '',
         city: '',
@@ -99,8 +103,9 @@ serve(async (req: Request) => {
         verified: false,
         application_tasks: [],
         admin_message: null,
-      }).eq('id', painter.id)
+      }).eq('id', loc.id)
       if (anonError) throw anonError
+      }
     }
 
     const { error: deleteError } = await supabase.auth.admin.deleteUser(user.id)

@@ -11,6 +11,7 @@
 //   supabase functions deploy get-painter-business
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
+import { ownedPainters, chooseLocations } from '../_shared/painterAccount.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import { awardAchievements, JOB_MILESTONES, REVIEW_MILESTONES, LOW_REVIEW_MAX_RATING } from '../_shared/achievements.ts'
 
@@ -45,15 +46,15 @@ serve(async (req: Request) => {
 
     const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } })
 
-    const { data: painter } = await supabase
-      .from('painters')
-      .select('id, user_id, company_name')
-      .eq('user_id', userData.user.id)
-      .maybeSingle()
-    if (!painter) return jsonError('No painter profile found for this account', 403)
+    // one location (?painter_id=<id>) or all of them (?painter_id=all); the first location when nothing is asked for
+    const owned = await ownedPainters(supabase, userData.user.id, 'company_name')
+    const locations = chooseLocations(owned, new URL(req.url).searchParams.get('painter_id'))
+    if (locations.length === 0) return jsonError('No painter profile found for this account', 403)
+    const painter = locations[0] as typeof locations[0] & { company_name: string }
+    const ids = locations.map((l) => l.id)
 
     // Backfill anything earned before the rewards program existed (no-op once caught up).
-    await awardAchievements(supabase, painter).catch((e) => console.error('award backfill failed', e))
+    for (const l of locations) await awardAchievements(supabase, l).catch((e) => console.error('award backfill failed', e))
 
     const [jobsRes, reviewsRes, achRes, offersRes] = await Promise.all([
       supabase
@@ -61,16 +62,16 @@ serve(async (req: Request) => {
         .select(`id, status, customer_id, customer_name, customer_email, customer_phone,
           customer_street_address, customer_city, customer_state, quote_zip, phase_label,
           painter_payout_amount, scheduled_date, scheduled_end_date, completed_at, confirmed_at`)
-        .eq('accepted_by', painter.id)
+        .in('accepted_by', ids)
         .in('status', ['confirmed', 'completed']),
-      supabase.from('reviews').select('project_id, rating').eq('painter_id', painter.user_id),
-      supabase.from('painter_achievements').select('kind, threshold, earned_at').eq('painter_id', painter.id),
+      supabase.from('reviews').select('project_id, rating').in('painter_row_id', ids),
+      supabase.from('painter_achievements').select('kind, threshold, earned_at').in('painter_id', ids),
       // incoming offers not yet accepted by anyone, same match as get-painter-projects: how much is waiting on a decision
       supabase
         .from('quote_selections')
         .select('painter_payout_amount')
         .eq('status', 'offer_sent')
-        .or(`selected_painter_id.eq.${painter.id},notified_painters.cs.{${painter.id}}`),
+        .or(`selected_painter_id.in.(${ids.join(',')}),notified_painters.ov.{${ids.join(',')}}`),
     ])
     if (jobsRes.error) throw jobsRes.error
 

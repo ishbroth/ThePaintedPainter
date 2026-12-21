@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../../lib/auth';
 import { supabase } from '../../lib/supabase';
+import { useLocations } from '../../lib/painterLocations';
 
 interface PortfolioImage {
   id: string;
@@ -16,6 +17,7 @@ const publicUrl = (path: string) => supabase.storage.from(BUCKET).getPublicUrl(p
 
 export default function PainterPortfolio() {
   const { user } = useAuth();
+  const { singleId } = useLocations();
   const [painter, setPainter] = useState<{ id: string; status: string } | null>(null);
   const [images, setImages] = useState<PortfolioImage[] | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -31,7 +33,7 @@ export default function PainterPortfolio() {
 
   const load = useCallback(async () => {
     if (!user) return;
-    const { data: p } = await supabase.from('painters').select('id, status').eq('user_id', user.id).maybeSingle();
+    const { data: p } = await supabase.from('painters').select('id, status').eq(singleId ? 'id' : 'user_id', singleId ?? user.id).order('created_at', { ascending: true }).limit(1).maybeSingle();
     if (!p) return setImages([]);
     setPainter(p);
     const { data } = await supabase
@@ -40,7 +42,7 @@ export default function PainterPortfolio() {
       .eq('painter_id', p.id)
       .order('created_at', { ascending: false });
     setImages((data as PortfolioImage[]) ?? []);
-  }, [user]);
+  }, [user, singleId]);
 
   useEffect(() => {
     load();

@@ -63,7 +63,7 @@ function unblock(ranges: Range[], a: string, b: string): Range[] {
  * Drag across dates (or tap a first and a last date) to select a stretch, then block it or free it up. Everything saves the moment it changes,
  * straight to the painter's own row (these aren't verified fields).
  */
-export default function AvailabilityCalendar({ jobs }: { jobs: JobSpan[] }) {
+export default function AvailabilityCalendar({ jobs, locationId = null, locationName = null, showingAll = false }: { jobs: JobSpan[]; locationId?: string | null; locationName?: string | null; showingAll?: boolean }) {
   const { user } = useAuth();
   const today = todayIso();
   const [painterId, setPainterId] = useState<string | null>(null);
@@ -82,7 +82,9 @@ export default function AvailabilityCalendar({ jobs }: { jobs: JobSpan[] }) {
     supabase
       .from('painters')
       .select('id, leads_paused, paused_until, blackout_dates')
-      .eq('user_id', user.id)
+      .eq(locationId ? 'id' : 'user_id', locationId ?? user.id)
+      .order('created_at', { ascending: true })
+      .limit(1)
       .maybeSingle()
       .then(({ data }) => {
         if (!data) return;
@@ -91,7 +93,13 @@ export default function AvailabilityCalendar({ jobs }: { jobs: JobSpan[] }) {
         if (data.paused_until) { setUntilMode(true); setUntil(data.paused_until); }
         setRanges(Array.isArray(data.blackout_dates) ? (data.blackout_dates as Range[]).filter((r) => r.end >= today) : []);
       });
-  }, [user, today]);
+  }, [user, today, locationId]);
+
+  const jobDaysNote = showingAll && locationName
+    ? `Availability below applies to ${locationName}. Pick a location above to change another one's calendar.`
+    : locationName
+      ? `Availability for ${locationName}.`
+      : null;
 
   const jobDays = useMemo(() => new Set(jobs.flatMap(daysOf)), [jobs]);
 
@@ -177,6 +185,7 @@ export default function AvailabilityCalendar({ jobs }: { jobs: JobSpan[] }) {
 
   return (
     <div className="bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl p-3">
+      {jobDaysNote && <p className="text-[11px] text-[var(--text-secondary)] mb-2">{jobDaysNote}</p>}
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="text-sm font-semibold text-[var(--text-primary)]">Taking new jobs: {paused ? 'OFF' : 'ON'}</p>

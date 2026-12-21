@@ -9,6 +9,8 @@ import { EXTERNAL_SOURCES, emptyExternalForm, fromExternalForm, toExternalForm, 
 import CredentialsEditor, { CREDENTIAL_COLUMNS, toCredentials } from '../../components/painter/CredentialsEditor';
 import PortfolioStrip from '../../components/painter/PortfolioStrip';
 import BookedPreference from '../../components/painter/BookedPreference';
+import LocationSwitcher from '../../components/painter/LocationSwitcher';
+import { useLocations, locationLabel, locationsChanged } from '../../lib/painterLocations';
 import EditRow, { editInput } from '../../components/painter/EditRow';
 import { formatPhone } from '../../lib/formatPhone';
 import AddressField from '../../components/AddressField';
@@ -34,11 +36,13 @@ interface PainterRow {
   offers_warranty: boolean | null;
   warranty_length: string | null;
   status: string;
+  location_name: string | null;
+  parent_painter_id: string | null;
   [price: string]: unknown;
 }
 
 const COLUMNS =
-  'id, company_name, owner_name, phone, street_address, city, state, zip_code, website, bio, external_reviews, years_in_business, crew_size, service_types, service_area_zips, max_project_size, offers_estimates, offers_warranty, warranty_length, status, ' +
+  'id, location_name, parent_painter_id, company_name, owner_name, phone, street_address, city, state, zip_code, website, bio, external_reviews, years_in_business, crew_size, service_types, service_area_zips, max_project_size, offers_estimates, offers_warranty, warranty_length, status, ' +
   CREDENTIAL_COLUMNS + ', ' +
   PRICING_SCENARIOS.map((p) => p.column).join(', ');
 
@@ -98,21 +102,23 @@ function FieldRow({ label, field, row, save, kind = 'text', validate, placeholde
 export default function PainterProfile() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
+  const { singleId, locations, approved, loading: locationsLoading } = useLocations();
   const [row, setRow] = useState<PainterRow | null>(null);
   const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || locationsLoading || !singleId) return;
+    setRow(null);
     supabase
       .from('painters')
       .select(COLUMNS)
-      .eq('user_id', user.id)
+      .eq('id', singleId)
       .maybeSingle()
       .then(({ data, error }) => {
         if (error || !data) setLoadError('We couldn\'t load your company profile.');
         else setRow(data as unknown as PainterRow);
       });
-  }, [user]);
+  }, [user, singleId, locationsLoading]);
 
   // saves some columns of the painter's own row and shows the new values at once
   const save: Save = async (patch, opts) => {
@@ -122,6 +128,7 @@ export default function PainterProfile() {
     setRow((prev) => (prev ? { ...prev, ...patch } : prev));
     // keep the map position in step with the address (best effort)
     if (opts?.geocode) supabase.functions.invoke('geocode-painter', { body: {} }).catch(() => {});
+    if ('location_name' in patch) locationsChanged(); // the switcher shows the new name
     return null;
   };
 
@@ -153,8 +160,9 @@ export default function PainterProfile() {
 
   return (
     <div className="max-w-3xl mx-auto px-2 py-2 space-y-2">
+      {approved.length > 1 && <LocationSwitcher allowAll={false} />}
       <div>
-      <PortfolioStrip companyName={row.company_name} place={place} />
+      <PortfolioStrip companyName={row.company_name} place={place} locationId={row.id} />
 
       <Card title="Business details" flush>
         <FieldRow label="Company" field="company_name" row={row} save={save} validate={(v) => (v.trim() ? null : 'Company name is required.')} />
@@ -187,6 +195,12 @@ export default function PainterProfile() {
             return save({ street_address: address.street.trim(), city: address.city.trim(), state: address.state.trim(), zip_code: address.zip.trim() }, { geocode: true });
           }}
         />
+        <div className="px-2.5 pb-1.5 -mt-0.5 text-[11px]">
+          <Link to="/painter/dashboard/add-location" className="text-[var(--accent-blue)] hover:text-[var(--accent-blue-hover)] font-semibold">Multiple locations?</Link>
+        </div>
+        {locations.length > 1 && (
+          <FieldRow label="Location name" field="location_name" row={row} save={save} placeholder={locationLabel({ ...row, location_name: null })} />
+        )}
         <FieldRow label="About" field="bio" row={row} save={save} kind="textarea" block placeholder="What should customers know about you?" />
       </Card>
       </div>
@@ -268,11 +282,11 @@ export default function PainterProfile() {
           <span className="text-[var(--text-faint)] transition-transform group-open:rotate-90">›</span>
         </summary>
         <div className="mt-1.5">
-          <CredentialsEditor initial={toCredentials(row)} status={row.status} compPauses={(row.crew_size ?? 0) > 1} />
+          <CredentialsEditor key={row.id} locationId={row.id} initial={toCredentials(row)} status={row.status} compPauses={(row.crew_size ?? 0) > 1} />
         </div>
       </details>
 
-      <BookedPreference />
+      <BookedPreference locationId={row.id} />
 
       <Card
         title="Your pricing answers"

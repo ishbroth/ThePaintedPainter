@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../lib/auth';
 import { supabase } from '../../lib/supabase';
+import { useLocations } from '../../lib/painterLocations';
 
 interface Review {
   id: string;
@@ -24,16 +25,19 @@ function Stars({ rating, size = 'text-base' }: { rating: number; size?: string }
 
 export default function PainterReviews() {
   const { session } = useAuth();
+  const { selection, singleId, approved, loading: locationsLoading } = useLocations();
   const [reviews, setReviews] = useState<Review[] | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!session?.user?.id) return;
+    if (!session?.user?.id || locationsLoading) return;
+    const ids = selection === 'all' ? approved.map((l) => l.id) : singleId ? [singleId] : [];
+    if (ids.length === 0) { setReviews([]); setLoading(false); return; }
     supabase
       .from('reviews')
       .select('id, rating, title, body, customer_name, created_at, photos')
-      .eq('painter_id', session.user.id)
+      .in('painter_row_id', ids)
       .order('created_at', { ascending: false })
       .then(({ data, error: fetchError }) => {
         if (fetchError) {
@@ -43,7 +47,7 @@ export default function PainterReviews() {
         }
         setLoading(false);
       });
-  }, [session?.user?.id]);
+  }, [session?.user?.id, selection, singleId, approved, locationsLoading]);
 
   const avgRating = reviews && reviews.length > 0
     ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length

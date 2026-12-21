@@ -7,7 +7,7 @@ import { Toggle } from './AvailabilityCalendar';
  * "Keep accepting jobs even when I'm booked" (it used to sit in the availability card). Saved the moment it is switched, straight to the painter's own row.
  * Shown only once we know the database has the column, so one that does not cannot break the page.
  */
-export default function BookedPreference() {
+export default function BookedPreference({ locationId = null }: { locationId?: string | null }) {
   const { user } = useAuth();
   const [painterId, setPainterId] = useState<string | null>(null);
   const [on, setOn] = useState<boolean | null>(null);
@@ -20,7 +20,9 @@ export default function BookedPreference() {
     supabase
       .from('painters')
       .select('id, crew_size, accepts_when_booked')
-      .eq('user_id', user.id)
+      .eq(locationId ? 'id' : 'user_id', locationId ?? user.id)
+      .order('created_at', { ascending: true })
+      .limit(1)
       .maybeSingle()
       .then(({ data, error: err }) => {
         if (err || !data) return;
@@ -28,7 +30,7 @@ export default function BookedPreference() {
         setCrew(typeof data.crew_size === 'number' ? data.crew_size : Number(data.crew_size) || null);
         setOn(!!data.accepts_when_booked);
       });
-  }, [user]);
+  }, [user, locationId]);
 
   const save = async (v: boolean) => {
     if (!painterId) return;

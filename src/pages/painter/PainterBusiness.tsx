@@ -1,5 +1,6 @@
 import { currency, usePainterBusiness, type BusinessCustomer } from '../../lib/painterBusiness';
 import { fmtDate } from '../../lib/dates';
+import LocationSwitcher from '../../components/painter/LocationSwitcher';
 
 const card = 'bg-[var(--bg-surface)] border border-[var(--border)] rounded-xl';
 
@@ -88,6 +89,7 @@ export default function PainterBusiness() {
 
   return (
     <div className="max-w-5xl mx-auto">
+      <LocationSwitcher className="mb-3 max-w-md" />
       <h1 className="text-2xl font-bold text-[var(--text-primary)] mb-1">My Business</h1>
       <p className="text-[var(--text-secondary)] mb-6">Your schedule, your customers, and what you've earned through The Painted Painter.</p>
 

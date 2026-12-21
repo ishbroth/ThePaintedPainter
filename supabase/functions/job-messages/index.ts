@@ -69,18 +69,22 @@ serve(async (req: Request) => {
     const action = String(input.action ?? '')
 
     // the caller's painter row, if they are a painter (a customer has none)
-    const { data: painterRow } = await supabase.from('painters').select('id, company_name, user_id').eq('user_id', user.id).maybeSingle()
+    // (a login can own several locations: the one that did a given job is the one that counts for that job)
+    const { data: painterRowsData } = await supabase.from('painters').select('id, company_name, user_id').eq('user_id', user.id)
+    const painterRows = (painterRowsData ?? []) as { id: string; company_name: string; user_id: string }[]
+    const painterRow = painterRows[0] ?? null
+    const rowFor = (j: { accepted_by?: string | null }) => painterRows.find((r) => r.id === j.accepted_by) ?? painterRow
 
     // ---- unread counts across all of the caller's jobs ----
     if (action === 'unread') {
       const orFilter = [
-        painterRow ? `accepted_by.eq.${painterRow.id}` : null,
+        painterRows.length ? `accepted_by.in.(${painterRows.map((r) => r.id).join(',')})` : null,
         `customer_id.eq.${user.id}`,
         caller.confirmedEmail ? `and(customer_id.is.null,customer_email.eq.${caller.confirmedEmail})` : null,
       ].filter(Boolean).join(',')
       const { data: jobs } = await supabase.from('quote_selections').select(JOB_COLUMNS).or(orFilter).in('status', ['confirmed', 'completed'])
       const mine = ((jobs ?? []) as (JobForMessaging & { customer_name: string | null })[])
-        .map((j) => ({ j, role: participantRole(j, caller, painterRow) }))
+        .map((j) => ({ j, role: participantRole(j, caller, rowFor(j)) }))
         .filter((x): x is { j: JobForMessaging & { customer_name: string | null }; role: MessageRole } => !!x.role && canReadMessages(x.j))
       const unread: Record<string, number> = {}
       if (mine.length) {
@@ -101,7 +105,7 @@ serve(async (req: Request) => {
 
     const { data: job } = await supabase.from('quote_selections').select(JOB_COLUMNS).eq('id', jobId).maybeSingle()
     if (!job) return notFound()
-    const role = participantRole(job as JobForMessaging, caller, painterRow)
+    const role = participantRole(job as JobForMessaging, caller, rowFor(job as { accepted_by?: string | null }))
     if (!role) return notFound() // not their job: indistinguishable from a job that does not exist
     const otherRole: MessageRole = role === 'painter' ? 'customer' : 'painter'
 
@@ -216,7 +220,7 @@ serve(async (req: Request) => {
 
     // tell the other person, in the feed they already use (and on their phone if push is on)
     const recipientUserId = otherRole === 'painter' ? await painterUserId(supabase, job.accepted_by) : await customerUserId(supabase, job)
-    const senderLabel = role === 'painter' ? (painterRow?.company_name ?? 'Your painter') : firstName(job.customer_name, 'Your client')
+    const senderLabel = role === 'painter' ? (rowFor(job as { accepted_by?: string | null })?.company_name ?? 'Your painter') : firstName(job.customer_name, 'Your client')
     await notify(supabase, {
       userId: recipientUserId, type: 'message', title: `New message from ${senderLabel}`, body: snippet(cleaned.body), link: threadLink(otherRole, jobId),
     })

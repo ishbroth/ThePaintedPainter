@@ -61,7 +61,7 @@ function Group({ title, enabled, onToggle, toggleLabel, children }: { title: str
  * vetted at approval, so they save through the update-credentials function,
  * which validates them and emails our team what changed.
  */
-export default function CredentialsEditor({ initial, status, compPauses }: { initial: Credentials; status: string; compPauses: boolean }) {
+export default function CredentialsEditor({ initial, status, compPauses, locationId = null }: { initial: Credentials; status: string; compPauses: boolean; locationId?: string | null }) {
   const { session } = useAuth();
   const [c, setC] = useState<Credentials>(initial);
   const [saving, setSaving] = useState(false);
@@ -98,7 +98,7 @@ export default function CredentialsEditor({ initial, status, compPauses }: { ini
       const res = await fetch(`${supabaseUrl}/functions/v1/update-credentials`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ credentials: c }),
+        body: JSON.stringify({ credentials: c, painterId: locationId }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Could not save your credentials.');

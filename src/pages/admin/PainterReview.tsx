@@ -16,6 +16,8 @@ const PRESET_TASKS = [
 ];
 
 interface Painter {
+  parent_painter_id?: string | null;
+  location_name?: string | null;
   company_name: string;
   owner_name: string;
   email: string;
@@ -126,7 +128,7 @@ export default function PainterReview() {
 
   return (
     <div className="max-w-2xl mx-auto p-4 sm:p-6">
-      <h1 style={{ color: 'var(--text-primary)', fontSize: '1.5rem', fontWeight: 700, margin: '0 0 4px' }}>Painter application</h1>
+      <h1 style={{ color: 'var(--text-primary)', fontSize: '1.5rem', fontWeight: 700, margin: '0 0 4px' }}>{painter.parent_painter_id ? `Additional location${painter.location_name ? `: ${painter.location_name}` : ''}` : 'Painter application'}</h1>
       <p style={{ color: 'var(--text-secondary)', margin: '0 0 16px' }}>
         {painter.company_name} · current status: <strong>{painter.status}</strong>
       </p>

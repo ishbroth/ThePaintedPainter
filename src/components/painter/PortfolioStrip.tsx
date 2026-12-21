@@ -40,7 +40,7 @@ function CameraPlus() {
  * name, rating and place over it, dots along the bottom showing how far through the pictures you are (up to 24), and a small camera + at the
  * bottom left to add photos. A photo can be captioned or removed from the corner buttons.
  */
-export default function PortfolioStrip({ companyName, place }: { companyName: string; place: string }) {
+export default function PortfolioStrip({ companyName, place, locationId = null }: { companyName: string; place: string; locationId?: string | null }) {
   const { user } = useAuth();
   const [painter, setPainter] = useState<{ id: string; status: string } | null>(null);
   const [images, setImages] = useState<PortfolioImage[] | null>(null);
@@ -65,7 +65,7 @@ export default function PortfolioStrip({ companyName, place }: { companyName: st
     if (!user) return;
     let off = false;
     (async () => {
-      const { data: p } = await supabase.from('painters').select('id, status').eq('user_id', user.id).maybeSingle();
+      const { data: p } = await supabase.from('painters').select('id, status').eq(locationId ? 'id' : 'user_id', locationId ?? user.id).order('created_at', { ascending: true }).limit(1).maybeSingle();
       if (off) return;
       if (!p) return setImages([]);
       setPainter(p);

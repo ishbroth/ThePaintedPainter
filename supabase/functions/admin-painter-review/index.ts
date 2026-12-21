@@ -70,7 +70,7 @@ serve(async (req: Request) => {
 
     const { data: painter, error } = await supabase
       .from('painters')
-      .select('id, user_id, company_name, owner_name, email, phone, street_address, city, state, zip_code, website, years_in_business, crew_size, has_license, license_number, license_state, license_expiration, is_bonded, bonding_company, bond_amount, is_insured, insurance_company, policy_number, coverage_amount, has_workers_comp, workers_comp_carrier, certifications, service_types, service_area_zips, status, is_demo, previously_removed_note, removal_reason, application_tasks, admin_message, created_at')
+      .select('id, user_id, company_name, owner_name, email, phone, street_address, city, state, zip_code, website, years_in_business, crew_size, has_license, license_number, license_state, license_expiration, is_bonded, bonding_company, bond_amount, is_insured, insurance_company, policy_number, coverage_amount, has_workers_comp, workers_comp_carrier, certifications, service_types, service_area_zips, status, is_demo, parent_painter_id, location_name, previously_removed_note, removal_reason, application_tasks, admin_message, created_at')
       .eq('id', id)
       .maybeSingle()
     if (error || !painter) return json({ error: 'Application not found' }, 404)
@@ -102,10 +102,14 @@ serve(async (req: Request) => {
         })
         .eq('id', id)
       if (upErr) throw upErr
-      await send('painter_application_approved', { ownerName: painter.owner_name, companyName: painter.company_name, profileUrl })
+      await send('painter_application_approved', { ownerName: painter.owner_name, companyName: painter.location_name || painter.company_name, profileUrl })
       await notify(supabase, {
-        userId: painter.user_id, type: 'application_approved', title: 'You\'re approved!',
-        body: 'Your painter application was approved. You\'ll now receive job offers.', link: '/painter/dashboard',
+        userId: painter.user_id, type: 'application_approved',
+        title: painter.parent_painter_id ? 'Your new location is approved!' : 'You\'re approved!',
+        body: painter.parent_painter_id
+          ? `${painter.location_name || painter.street_address} is approved. You can switch between your locations from your dashboard.`
+          : 'Your painter application was approved. You\'ll now receive job offers.',
+        link: '/painter/dashboard',
       })
       // jobs that were waiting for a painter in this area are offered to them right away
       await attachOpenJobsToPainter(supabase, { supabaseUrl, serviceRoleKey }, id).catch((err) => console.error('attaching open jobs failed:', err))

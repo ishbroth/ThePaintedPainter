@@ -26,7 +26,7 @@ export async function awardAchievements(
     supabase.from('quote_selections').select('id', { count: 'exact', head: true })
       .eq('accepted_by', painter.id).eq('status', 'completed'),
     supabase.from('reviews').select('id', { count: 'exact', head: true })
-      .eq('painter_id', painter.user_id).gt('rating', LOW_REVIEW_MAX_RATING),
+      .eq('painter_row_id', painter.id).gt('rating', LOW_REVIEW_MAX_RATING),
     supabase.from('painter_achievements').select('kind, threshold').eq('painter_id', painter.id),
   ])
 

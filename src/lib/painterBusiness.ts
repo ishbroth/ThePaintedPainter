@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from './auth';
 import { supabaseUrl } from './supabase';
+import { useLocations } from './painterLocations';
 
 export interface BusinessCustomer {
   name: string | null;
@@ -56,13 +57,14 @@ export const currency = (n: number) =>
 /** Loads the painter's schedule, customers, income and rewards from get-painter-business. */
 export function usePainterBusiness() {
   const { session } = useAuth();
+  const { queryId, loading: locationsLoading } = useLocations();
   const [data, setData] = useState<BusinessData | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!session?.access_token) return;
-    fetch(`${supabaseUrl}/functions/v1/get-painter-business`, {
+    if (!session?.access_token || locationsLoading) return;
+    fetch(`${supabaseUrl}/functions/v1/get-painter-business${queryId ? `?painter_id=${queryId}` : ''}`, {
       headers: { Authorization: `Bearer ${session.access_token}` },
     })
       .then(async (res) => {
@@ -72,7 +74,7 @@ export function usePainterBusiness() {
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load'))
       .finally(() => setLoading(false));
-  }, [session?.access_token]);
+  }, [session?.access_token, queryId, locationsLoading]);
 
   return { data, error, loading };
 }

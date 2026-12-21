@@ -50,6 +50,7 @@ const EMAIL_TYPE_MAP: Record<string, string> = {
   painter_signup_confirm: 'Confirm your email to submit your painter application',
   painter_application_reminder: 'Painter application reminder',
   painter_application_updated: 'A painter finished their requested tasks',
+  painter_location_request: 'A painter wants to add another location',
   painter_needs_info: 'More information needed for your painter application',
   painter_rejected: 'Update on your painter application',
   new_notification: 'You have a new notification',
@@ -384,6 +385,17 @@ ${body}
         <p style="margin-top:0;"><strong>${data.companyName || 'A painter'}</strong> is still waiting on their application and sent a reminder.</p>
         ${data.reviewUrl ? approvalButtons(data.reviewUrl) : ''}
         <p style="margin:14px 0 0;font-size:13px;color:#6b7280;">Replying to this email writes to the applicant directly.</p>
+      `)
+
+    case 'painter_location_request':
+      return wrap(`
+        <p style="margin-top:0;"><strong>${escapeHtml(String(data.mainCompanyName || 'A painter'))}</strong> (${escapeHtml(String(data.applicantEmail || ''))}) wants to add another location. They have ${Number(data.existingLocations) || 1} now.</p>
+        ${detailTable('The new location', [
+          ['Company name', data.companyName], ['Location name', data.locationName], ['Address', data.address], ['Phone', data.phone],
+          ['License', [data.licenseNumber, data.licenseState].filter(Boolean).join(' / ')],
+        ])}
+        <p>Approving it works like a new painter: it gets its own calendar, jobs, map pin and reviews under their one login. Nothing is offered to it until you approve.</p>
+        ${data.reviewUrl ? button(String(data.reviewUrl), 'Review this location') : ''}
       `)
 
     case 'painter_application_updated': {
@@ -1052,7 +1064,7 @@ serve(async (req: Request) => {
     // Replies go somewhere real (the From address is no-reply). For application
     // emails to the admin, replying writes straight to the applicant.
     const applicantEmail = rawData?.application?.email ?? rawData?.applicantEmail
-    const replyTo = ['painter_application_received', 'painter_application_reminder', 'painter_application_updated', 'painter_suspended'].includes(type) && applicantEmail
+    const replyTo = ['painter_application_received', 'painter_application_reminder', 'painter_application_updated', 'painter_location_request', 'painter_suspended'].includes(type) && applicantEmail
       ? String(applicantEmail)
       : (Deno.env.get('REPLY_TO_EMAIL') ?? 'iw@thepaintedpainter.com')
 

@@ -4,6 +4,8 @@ import { useAuth } from '../../lib/auth';
 import { supabase, supabaseUrl } from '../../lib/supabase';
 import { useUnreadMessages } from '../../lib/jobMessages';
 import AvailabilityCalendar from '../../components/painter/AvailabilityCalendar';
+import LocationSwitcher from '../../components/painter/LocationSwitcher';
+import { useLocations, locationLabel } from '../../lib/painterLocations';
 import { JobCard, OfferCard, type PainterProjectsData } from '../../components/painter/JobCards';
 import MessageButton from '../../components/messaging/MessageButton';
 
@@ -60,6 +62,7 @@ function Empty({ text }: { text: string }) {
  */
 export default function PainterDashboard() {
   const { session } = useAuth();
+  const { queryId, singleId, selection, locations, loading: locationsLoading } = useLocations();
   const { unread, refresh: refreshUnread } = useUnreadMessages(session?.access_token);
   // a message notification links here with ?messages=<job id>: that job's thread opens
   const openThreadFor = useSearchParams()[0].get('messages');
@@ -71,8 +74,8 @@ export default function PainterDashboard() {
   const [showAllDone, setShowAllDone] = useState(false);
 
   const load = () => {
-    if (!session?.access_token) return;
-    fetch(`${supabaseUrl}/functions/v1/get-painter-projects`, { headers: { Authorization: `Bearer ${session.access_token}` } })
+    if (!session?.access_token || locationsLoading) return;
+    fetch(`${supabaseUrl}/functions/v1/get-painter-projects${queryId ? `?painter_id=${queryId}` : ''}`, { headers: { Authorization: `Bearer ${session.access_token}` } })
       .then(async (res) => {
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || 'Failed to load your dashboard');
@@ -82,7 +85,7 @@ export default function PainterDashboard() {
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load your dashboard'))
       .finally(() => setLoading(false));
   };
-  useEffect(load, [session?.access_token]);
+  useEffect(load, [session?.access_token, queryId, locationsLoading]);
 
   // review follow-ups that need an answer
   useEffect(() => {
@@ -168,6 +171,8 @@ export default function PainterDashboard() {
         </div>
       )}
 
+      <LocationSwitcher className="mb-2" />
+
       <div className="grid grid-cols-3 gap-2">
         <Bubble value={String(data.offers.length)} label="Offers" />
         <Bubble value={String(unreadTotal)} label="Messages" icon={<BubbleIcon />} hot={unreadTotal > 0} />
@@ -205,7 +210,12 @@ export default function PainterDashboard() {
       )}
 
       <Heading>Calendar</Heading>
-      <AvailabilityCalendar jobs={jobSpans} />
+      <AvailabilityCalendar
+        jobs={jobSpans}
+        locationId={singleId}
+        locationName={(() => { const l = locations.find((x) => x.id === singleId); return l && locations.length > 1 ? locationLabel(l) : null; })()}
+        showingAll={selection === 'all'}
+      />
 
       <Heading>Upcoming schedule</Heading>
       {data.confirmed.length === 0 ? (

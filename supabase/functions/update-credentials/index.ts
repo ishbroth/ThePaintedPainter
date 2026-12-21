@@ -26,6 +26,7 @@
 //   supabase functions deploy update-credentials
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
+import { ownedPainters, chooseLocations } from '../_shared/painterAccount.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import { buildReviewUrl, ADMIN_EMAIL } from '../_shared/adminLink.ts'
 import { notify } from '../_shared/notify.ts'
@@ -99,15 +100,13 @@ serve(async (req: Request) => {
     const { data: userData, error: userError } = await authClient.auth.getUser(authHeader.replace('Bearer ', ''))
     if (userError || !userData.user) return json({ error: 'Not authenticated' }, 401)
 
-    const { credentials } = await req.json() as { credentials?: Record<string, unknown> }
+    const { credentials, painterId } = await req.json() as { credentials?: Record<string, unknown>; painterId?: string }
     if (!credentials || typeof credentials !== 'object') return json({ error: 'Nothing to save' }, 400)
 
     const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } })
-    const { data: painter } = await supabase
-      .from('painters')
-      .select(`id, company_name, email, status, crew_size, ${FIELDS.map((f) => f.key).join(', ')}`)
-      .eq('user_id', userData.user.id)
-      .maybeSingle()
+    // the location being edited (a login can own several); the first one when none is named
+    const owned = await ownedPainters(supabase, userData.user.id, `company_name, email, crew_size, ${FIELDS.map((f) => f.key).join(', ')}`)
+    const painter = chooseLocations(owned, painterId ?? null)[0] as (typeof owned[0] & Record<string, any>) | undefined
     if (!painter) return json({ error: 'No painter profile found for this account' }, 404)
 
     // Validate + normalize each submitted field; ignore anything not on the list.

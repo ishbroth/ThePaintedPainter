@@ -156,10 +156,10 @@ export async function checkLowReviews(
   const { count } = await supabase
     .from('reviews')
     .select('id', { count: 'exact', head: true })
-    .eq('painter_id', painter.user_id)
+    .eq('painter_row_id', painter.id)
     .lte('rating', BAD_REVIEW_MAX_RATING)
   const badCount = count ?? 0
-  const { count: allCount } = await supabase.from('reviews').select('id', { count: 'exact', head: true }).eq('painter_id', painter.user_id)
+  const { count: allCount } = await supabase.from('reviews').select('id', { count: 'exact', head: true }).eq('painter_row_id', painter.id)
   const totalCount = Math.max(allCount ?? 0, badCount)
 
   const { data: row } = await supabase.from('painters').select('status, is_demo').eq('id', painter.id).maybeSingle()

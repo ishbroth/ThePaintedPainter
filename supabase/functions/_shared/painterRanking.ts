@@ -227,15 +227,15 @@ export async function rankPainters(
   const deviations = priceDeviations(projected)
 
   // Ratings on The Painted Painter (reviews are keyed by the painter's auth user id).
-  const userIds = nearby.map(({ p }: { p: Record<string, unknown> }) => p.user_id).filter(Boolean) as string[]
+  const userIds = nearby.map(({ p }: { p: Record<string, unknown> }) => p.id).filter(Boolean) as string[]
   const ratings = new Map<string, { sum: number; count: number }>()
   if (userIds.length > 0) {
-    const { data: reviews } = await supabase.from('reviews').select('painter_id, rating').in('painter_id', userIds)
+    const { data: reviews } = await supabase.from('reviews').select('painter_row_id, rating').in('painter_row_id', userIds)
     for (const r of reviews ?? []) {
-      const cur = ratings.get(r.painter_id) ?? { sum: 0, count: 0 }
+      const cur = ratings.get(r.painter_row_id) ?? { sum: 0, count: 0 }
       cur.sum += r.rating
       cur.count += 1
-      ratings.set(r.painter_id, cur)
+      ratings.set(r.painter_row_id, cur)
     }
   }
 
@@ -261,7 +261,7 @@ export async function rankPainters(
     const overlaps = ((p.service_types as string[]) ?? []).filter((s) => wanted.some((w) => s.toLowerCase().includes(w)))
     if (overlaps.length > 0) reasons.push(`specializes in ${overlaps.slice(0, 2).join(' & ')}`)
 
-    const r = p.user_id ? ratings.get(p.user_id as string) : undefined
+    const r = p.id ? ratings.get(p.id as string) : undefined
     const price = Math.round(baseTotal * (1 + deviations[i]))
     ranked.push({
       id: p.id as string,

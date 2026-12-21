@@ -28,6 +28,7 @@ import PainterPublicProfile from './pages/PainterPublicProfile';
 import ConfirmJob from './pages/ConfirmJob';
 import LeaveReview from './pages/LeaveReview';
 import PainterAvailability from './pages/painter/PainterAvailability.tsx';
+import PainterAddLocation from './pages/painter/PainterAddLocation.tsx';
 import ChoosePainter from './pages/ChoosePainter.tsx';
 import CancelRequest from './pages/CancelRequest.tsx';
 import CancelClaim from './pages/CancelClaim.tsx';
@@ -155,6 +156,7 @@ function App() {
                   <Route index element={<PainterDashboard />} />
                   <Route path="profile" element={<PainterProfile />} />
                   <Route path="portfolio" element={<PainterPortfolio />} />
+                  <Route path="add-location" element={<PainterAddLocation />} />
                   {/* My Projects was merged into the Dashboard; the old address (emails, notifications) goes there */}
                   <Route path="projects" element={<RedirectTo to="/painter/dashboard" />} />
                   <Route path="contract/:jobId" element={<PainterContract />} />

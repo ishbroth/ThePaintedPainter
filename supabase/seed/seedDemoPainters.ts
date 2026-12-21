@@ -671,15 +671,53 @@ async function seedRefundRequests(index: number, jobRows: Record<string, unknown
   }
 }
 
+// A second approved location under the first flagship's login (the "Multiple locations?" flow): its own address, ZIP, map pin, calendar and reviews,
+// so the location switcher, "All locations" views and per-location reviews can be tried with a demo login.
+async function seedSecondLocation(p: RosterEntry, userId: string, index: number) {
+  const locationId = uuidFrom(`${p.id}-location-2`);
+  const base = painterRow(p, userId, index);
+  const row = {
+    ...base,
+    id: locationId,
+    parent_painter_id: p.id,
+    location_name: 'North County shop',
+    street_address: '2200 Harbor Way',
+    city: 'Oceanside',
+    state: p.state,
+    zip_code: '92054',
+    phone: p.phone,
+    latitude: 33.2,
+    longitude: -117.38,
+    geocoded_zip: '92054',
+    blackout_dates: [{ start: daysFromNow(12), end: daysFromNow(15) }],
+  };
+  must(await supabase.from('painters').upsert(row, { onConflict: 'id' }).select('id'), `second location of ${p.company_name}`);
+  must(await supabase.from('reviews').delete().eq('painter_row_id', locationId).select('id'), 'clear second location reviews');
+  const rows = REVIEW_TEXT.slice(0, 3).map(([stars, title, body], i) => ({
+    painter_id: userId,
+    painter_row_id: locationId,
+    customer_id: null,
+    project_id: null,
+    rating: Math.max(stars, 4),
+    title,
+    body,
+    customer_name: CUSTOMER_NAMES[(index + i + 4) % CUSTOMER_NAMES.length],
+    created_at: timestampDaysAgo(25 + i * 30),
+  }));
+  must(await supabase.from('reviews').insert(rows).select('id'), 'insert second location reviews');
+}
+
 async function main() {
   console.log(`Seeding ${roster.length} demonstration painters (${roster.filter((r) => r.flagship).length} with full job history)...`);
   let index = 0;
+  let secondLocationDone = false;
   for (const p of roster) {
     const userId = await ensureUser(p);
     must(await supabase.from('painters').upsert(painterRow(p, userId, index), { onConflict: 'id' }).select('id'), `painter ${p.company_name}`);
     await seedPortfolio(p);
     await seedReviews(p, userId, index);
     if (p.flagship) await seedFlagshipJobs(p, userId, index);
+    if (p.flagship && !secondLocationDone) { await seedSecondLocation(p, userId, index); secondLocationDone = true; }
     index++;
     if (index % 10 === 0) console.log(`  ${index}/${roster.length}`);
   }
