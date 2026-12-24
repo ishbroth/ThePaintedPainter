@@ -17,6 +17,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { cleanScope } from '../_shared/scopeSummary.ts'
+import { buildJobDocs, docAttachments, docSectionsHtml, leadSentence, type DocsInput, type JobDoc } from '../_shared/jobDocs.ts'
 
 // ---------------------------------------------------------------------------
 // Email Type Mapping
@@ -37,6 +38,7 @@ const EMAIL_TYPE_MAP: Record<string, string> = {
   deal_expiring:     'Your deal is expiring soon',
   painter_application_received: 'New painter application received',
   job_offer_available: 'New job available in your area',
+  job_documents: 'Your job files: breakdown, customer chat and contract preview',
   painter_offered_dates: 'Your painter sent their available dates — confirm to lock it in',
   customer_counter_dates: 'The customer suggested different dates',
   dates_agreed: 'Dates agreed — pay your deposit to lock it in',
@@ -190,6 +192,43 @@ function escapeStrings(value: unknown): Record<string, unknown> {
     }
   }
   return out
+}
+
+// The two emails that offer a painter a job lead with the same sentence and carry the same three documents.
+function jobDocsFor(data: Record<string, unknown>): JobDoc[] {
+  const breakdown = (Array.isArray(data.breakdown) ? data.breakdown : []) as DocsInput['breakdown']
+  const conversation = (Array.isArray(data.conversation) ? data.conversation : []) as string[]
+  const payout = Number(data.payoutAmount) || 0
+  return buildJobDocs({
+    qa: cleanScope(data.qa, { conversation, breakdown }),
+    breakdown,
+    conversation,
+    conversationNote: data.conversationNote as string | undefined,
+    companyName: String(data.companyName || 'your company'),
+    zip: (data.zipCode as string) ?? null,
+    city: (data.placeName as string) ?? null,
+    customerFirstName: (data.customerFirstName as string) ?? null,
+    customerPrice: Number(data.guaranteedPrice) || Math.round((payout / 0.9) * 100) / 100,
+    payout,
+    estimatedDays: Number(data.estimatedDays) || null,
+    timingText: String(data.datesText || data.timelineLabel || ''),
+  })
+}
+
+const leadFor = (data: Record<string, unknown>) => leadSentence({
+  qa: cleanScope(data.qa, { conversation: data.conversation, breakdown: data.breakdown }),
+  breakdown: Array.isArray(data.breakdown) ? (data.breakdown as DocsInput['breakdown']) : [],
+  placeName: data.placeName as string | undefined,
+  zip: data.zipCode as string | undefined,
+  payout: Number(data.payoutAmount) || 0,
+})
+
+// The page where a painter asks for the three documents by email: found from the email's own accept or claim link.
+function filesUrlFor(data: Record<string, unknown>): string | null {
+  if (data.acceptUrl) return String(data.acceptUrl).replace('/painter/accept-job?', '/painter/job-files?')
+  if (!data.inviteUrl) return null
+  const url = new URL(String(data.inviteUrl))
+  return `${url.origin}/painter/job-files?invite=${url.searchParams.get('invite')}`
 }
 
 function buildEmailHtml(type: string, data: Record<string, unknown>): string {
@@ -436,39 +475,6 @@ ${body}
       `)
 
     case 'job_offer_available': {
-      // only what the customer talked about or is priced in the job
-      const qa = cleanScope(data.qa, { conversation: data.conversation, breakdown: data.breakdown })
-      const qaHtml = qa
-        .map((item) => `<p style="margin: 4px 0;"><strong>${escapeHtml(item.question)}:</strong> ${escapeHtml(item.answer)}</p>`)
-        .join('')
-
-      // what the price covers, line by line, in the painter's own payout amounts
-      const breakdown = Array.isArray(data.breakdown) ? (data.breakdown as { description: string; amount: number; removed?: boolean }[]) : []
-      const money = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n)
-      const breakdownHtml = breakdown.length > 0
-        ? `
-          <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 24px 0;" />
-          <p style="font-weight: 600; margin-bottom: 4px;">What this job includes</p>
-          <p style="margin: 0 0 8px; font-size: 13px; color: #6b7280;">Amounts are your payout for each part of the job.${breakdown.some((l) => l.removed) ? ' Struck-through items are ones the customer took off: you are welcome to suggest them when you talk.' : ''}</p>
-          <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
-            ${breakdown.map((l) => l.removed ? `<tr><td style="padding: 4px 0; color: #9ca3af; text-decoration: line-through;">${escapeHtml(l.description)}</td><td style="padding: 4px 0; text-align: right; color: #9ca3af; text-decoration: line-through;">${money(l.amount)}</td></tr>` : `<tr><td style="padding: 4px 0; color: #374151;">${escapeHtml(l.description)}</td><td style="padding: 4px 0; text-align: right; color: #111827;">${money(l.amount)}</td></tr>`).join('')}
-          </table>
-        `
-        : ''
-
-      // every reply the customer typed, in order, so the painter can judge for themselves
-      const conversation = Array.isArray(data.conversation) ? (data.conversation as string[]) : []
-      const conversationHtml = conversation.length > 0
-        ? `
-          <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 24px 0;" />
-          <p style="font-weight: 600; margin-bottom: 4px;">What the customer typed (every reply, in order)</p>
-          ${data.conversationNote ? `<p style="margin: 4px 0 8px; font-size: 13px; color: #b45309;">&#9888; ${escapeHtml(data.conversationNote)}</p>` : ''}
-          <ol style="margin: 8px 0; padding-left: 20px; font-size: 13px; color: #374151;">
-            ${conversation.map((line) => `<li style="margin: 3px 0;">${escapeHtml(line)}</li>`).join('')}
-          </ol>
-        `
-        : ''
-
       const photos = Array.isArray(data.photos) ? (data.photos as { url: string; description: string; label: string }[]) : []
       const photosHtml = photos.length > 0
         ? `
@@ -486,8 +492,9 @@ ${body}
         : ''
 
       return wrap(`
+        <p style="margin-top:0;font-size:19px;font-weight:700;">${escapeHtml(leadFor(data))}</p>
         ${data.locationLabel ? `<p style="margin:0 0 8px;padding:8px 10px;background:#eff6ff;border-left:4px solid #2563eb;border-radius:4px;">This offer is for your <strong>${escapeHtml(String(data.locationLabel))}</strong> location.</p>` : ''}
-        <p>A customer near <strong>${escapeHtml(data.zipCode) || 'your area'}</strong> is looking for a painter.</p>
+        ${data.acceptUrl ? `${button(escapeHtml(data.acceptUrl), `View job &amp; respond`, '#16a34a')}` : ''}
         <p>
           Customer: <strong>${escapeHtml(data.customerFirstName) || 'A customer'}</strong><br />
           ZIP code: <strong>${escapeHtml(data.zipCode) || 'N/A'}</strong><br />
@@ -495,20 +502,17 @@ ${body}
           Pictures Included: <strong>${photos.length > 0 ? `${photos.length} (shown below)` : 'None'}</strong>
           ${data.estimatedDays ? `<br />Estimated time on site: <strong>about ${escapeHtml(data.estimatedDays)} working day${Number(data.estimatedDays) === 1 ? '' : 's'}</strong>` : ''}
         </p>
-        <p style="font-size: 22px; font-weight: 700; color: #2563eb; margin: 20px 0;">
-          You'd be paid: ${formatMoney(data.payoutAmount)}
-        </p>
-        ${data.acceptUrl ? `${button(escapeHtml(data.acceptUrl), `View job &amp; respond`, '#16a34a')}` : ''}
-        <p style="margin:10px 0 0;font-size:13px;color:#6b7280;">When you accept, we prepare a standard contract from everything above (scope, price, schedule) with your company name on it. You can add your own terms or attach your own PDF or Word contract, and the customer accepts it in the same step as confirming their dates.</p>
+        <p style="margin:10px 0 0;font-size:13px;color:#6b7280;">When you accept, we prepare a standard contract from the job (scope, price, schedule) with your company name on it. You can add your own terms or attach your own PDF or Word contract, and the customer accepts it in the same step as confirming their dates.</p>
         <p style="margin-top: 8px; font-size: 13px; color: #6b7280;">This job is offered on a first-come, first-served basis — the first painter to accept gets it. Not a fit (booked, too far, wrong type of job)? You can decline on the same page and we'll offer the customer other painters.</p>
-        <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 24px 0;" />
-        <p style="font-weight: 600; margin-bottom: 12px;">Job details</p>
-        ${qaHtml}
-        ${breakdownHtml}
-        ${conversationHtml}
         ${photosHtml}
+        ${docSectionsHtml(jobDocsFor(data), filesUrlFor(data))}
       `)
     }
+
+    case 'job_documents':
+      return wrap(`
+        <p style="margin-top:0;">Here are the files you asked for${data.zipCode ? ` for the job near ZIP ${data.zipCode}` : ''}: the job breakdown, what the customer typed and the contract preview.</p>
+      `)
 
     case 'job_confirmed_painter_details':
       return wrap(`
@@ -574,16 +578,6 @@ ${body}
 
     case 'cold_job_invite': {
       // To a local painting company that has never heard from us: a free job near them, with no customer name, address or contact details.
-      const qa = cleanScope(data.qa, { conversation: data.conversation, breakdown: data.breakdown })
-      const bd = (Array.isArray(data.breakdown) ? data.breakdown : []) as { description: string; amount: number; removed?: boolean }[]
-      const bdHtml = bd.length > 0
-        ? `<p style="margin:24px 0 6px;font-size:12px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#6b7280;">What the job includes (your payout for each part)</p>
-           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:14px;">${bd.map((l) => l.removed
-             ? `<tr><td style="padding:3px 0;color:#9ca3af;text-decoration:line-through;">${escapeHtml(l.description)}</td><td align="right" style="padding:3px 0;color:#9ca3af;text-decoration:line-through;">${formatMoney(l.amount)}</td></tr>`
-             : `<tr><td style="padding:3px 0;color:#374151;">${escapeHtml(l.description)}</td><td align="right" style="padding:3px 0;color:#111827;">${formatMoney(l.amount)}</td></tr>`).join('')}</table>
-           ${bd.some((l) => l.removed) ? '<p style="margin:6px 0 0;font-size:12px;color:#6b7280;">Struck-through items are ones the customer took off; you are welcome to suggest them.</p>' : ''}`
-        : ''
-      const company = escapeHtml(data.companyName || 'there')
       return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="color-scheme" content="light" /><title>A painting job near ${escapeHtml(data.zipCode)}, already bid</title></head>
 <body style="margin:0;padding:0;background:#f3f4f6;font-family:${FONT};color:#1a1a1a;line-height:1.6;">
@@ -591,8 +585,9 @@ ${body}
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">
 <tr><td align="center" style="padding:6px 0 18px;font-family:${FONT};font-size:24px;font-weight:700;color:#2563eb;">The Painted Painter</td></tr>
 <tr><td style="background:#ffffff;border:1px solid #e5e7eb;border-radius:8px;padding:28px;font-family:${FONT};font-size:16px;line-height:1.6;color:#1a1a1a;">
-  <p style="margin-top:0;">Hi ${company},</p>
-  <p>This is an invitation from The Painted Painter, a marketplace that connects homeowners with local painting companies. A homeowner near <strong>ZIP ${escapeHtml(data.zipCode)}</strong> just accepted a price for a painting job, and we'd like you to have it.</p>
+  <p style="margin-top:0;font-size:19px;font-weight:700;">${escapeHtml(leadFor(data))}</p>
+  ${button(data.inviteUrl, 'Claim this job', '#16a34a', true)}
+  <p>This is an invitation from The Painted Painter, a marketplace that connects homeowners with local painting companies. A homeowner near <strong>ZIP ${escapeHtml(data.zipCode)}</strong> just accepted a price for this job, and we'd like you to have it.</p>
   <p style="margin:16px 0;padding:14px 16px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;font-size:17px;"><strong>This isn't a lead. It's a real job, already bid and ready to go.</strong> The customer has already agreed to the price. All you have to do is confirm it and schedule it.</p>
   <p style="margin:18px 0 6px;font-weight:700;">The price you see is the price you get</p>
   <ul style="margin:0 0 0 20px;padding:0;">
@@ -601,8 +596,7 @@ ${body}
     <li><strong>It's already bid.</strong> There's no estimate to write, no bidding against other painters and no leads to chase: the price is set and the customer has agreed to it.</li>
     <li>You control the contracting and the scheduling. When you accept, we put you in direct contact with the customer and you pick your dates together. Suggesting upgrades and add-ons is welcome.</li>
   </ul>
-  ${detailTable('The job', [['Where', `Near ZIP ${data.zipCode}`], ['When', data.datesText || data.timelineLabel], ...qa.map((r) => [r.question, r.answer] as [string, unknown])])}
-  ${bdHtml}
+  ${detailTable('The job', [['Where', `Near ZIP ${data.zipCode}`], ['When', data.datesText || data.timelineLabel]])}
   <p style="margin:24px 0 6px;font-weight:700;">How to confirm and schedule it</p>
   <p style="margin:0 0 4px;">Create your free painter profile (a few minutes; we check your license and insurance). As soon as you're approved, this job is offered to you automatically: you confirm it and set your dates. The first approved painter to accept gets it.</p>
   ${button(data.inviteUrl, 'Claim this job', '#16a34a', true)}
@@ -615,6 +609,7 @@ ${body}
   </ul>
   <p style="margin:24px 0 6px;font-weight:700;">Get the app</p>
   <p style="margin:0;">Run your jobs from your phone. <a href="https://thepaintedpainter.com/get-the-app/" style="color:#2563eb;">Get The Painted Painter app</a> for iPhone, or join the Android early-access test.</p>
+  ${docSectionsHtml(jobDocsFor(data), filesUrlFor(data))}
 </td></tr>
 <tr><td align="center" style="padding:20px 8px;font-family:${FONT};font-size:12px;line-height:1.6;color:#6b7280;">
   This is a one-time invitation for this one job (the price a customer just accepted near ZIP ${escapeHtml(data.zipCode)}). You're receiving it because your company is listed publicly as a painting contractor in that area. This message is a solicitation from The Painted Painter.<br />
@@ -1053,7 +1048,8 @@ serve(async (req: Request) => {
     if (!subject) {
       console.warn(`Unknown email type: "${type}". Using fallback subject.`)
     }
-    const emailSubject = isInternal && (type === 'new_review' || type === 'no_painter_alert' || type === 'cold_job_invite') && rawData?.subject
+    const offersJob = type === 'job_offer_available' || type === 'cold_job_invite'
+    const emailSubject = isInternal && (type === 'new_review' || type === 'no_painter_alert' || offersJob) && rawData?.subject
       ? String(rawData.subject).slice(0, 150)
       : subject || 'Update from The Painted Painter'
 
@@ -1100,7 +1096,8 @@ serve(async (req: Request) => {
         ...(type === 'cold_job_invite' && rawData?.unsubscribeUrl
           ? { headers: { 'List-Unsubscribe': `<${String(rawData.unsubscribeUrl)}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } }
           : {}),
-        ...(isInternal && Array.isArray(body.attachments) ? { attachments: body.attachments } : {}),
+        ...(isInternal && type === 'job_documents' ? { attachments: docAttachments(jobDocsFor(rawData || {})) }
+          : isInternal && Array.isArray(body.attachments) ? { attachments: body.attachments } : {}),
       }),
     })
 

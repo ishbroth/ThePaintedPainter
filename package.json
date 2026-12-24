@@ -22,6 +22,7 @@
     "seed:demo": "npx --yes tsx supabase/seed/seedDemoPainters.ts",
     "prerender:painters": "npx --yes tsx scripts/prerenderPainterPages.ts",
     "preview": "vite preview",
+    "check:offer": "npx --yes esbuild scripts/offerEmailChecks.ts --bundle --platform=node --format=esm --log-level=error --outfile=_sim/offerEmailChecks.mjs && node _sim/offerEmailChecks.mjs",
     "check:scrub": "npx --yes esbuild scripts/scrubChecks.ts --bundle --platform=node --format=esm --log-level=error --outfile=_sim/scrubChecks.mjs && node _sim/scrubChecks.mjs"
   },
   "dependencies": {

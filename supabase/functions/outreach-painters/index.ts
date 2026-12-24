@@ -32,6 +32,8 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import { describeTiming } from '../_shared/offers.ts'
+import { jobSubject } from '../_shared/jobDocs.ts'
+import { placeNameForZip } from '../_shared/placeName.ts'
 import { scrubAll } from '../_shared/contactScrub.ts'
 import { cleanScope } from '../_shared/scopeSummary.ts'
 import { ADMIN_EMAIL } from '../_shared/adminLink.ts'
@@ -307,7 +309,7 @@ serve(async (req: Request) => {
 
     const { data: job } = await supabase
       .from('quote_selections')
-      .select('id, status, customer_email, quote_zip, outreach_alongside, painter_payout_amount, customer_preferred_date, customer_start_date, customer_end_date, dates_flexible, timeline, project_summary')
+      .select('id, status, customer_email, quote_zip, outreach_alongside, painter_payout_amount, guaranteed_price, estimated_days, customer_city, customer_preferred_date, customer_start_date, customer_end_date, dates_flexible, timeline, project_summary')
       .eq('id', jobId)
       .maybeSingle()
     // waiting for a painter, or a Mystery Painter job whose painters have all declined (the customer is choosing; a newly approved painter can still take it)
@@ -329,6 +331,8 @@ serve(async (req: Request) => {
     const optedOut = new Set((optouts ?? []).map((o: { email: string }) => String(o.email).toLowerCase()))
 
     const summary = (job.project_summary ?? {}) as { qa?: { question: string; answer: string }[]; conversation?: string[]; breakdown?: { description: string; amount: number; removed?: boolean }[]; timelineLabel?: string }
+    const placeName = await placeNameForZip(zip5, job.customer_city ?? null)
+    const qa = cleanScope(summary.qa, summary)
     const invited: string[] = []
     let considered = 0
     const tiers: Record<string, number> = { in_progress: 0, fresh: 0, rotated_out: 0 }
@@ -351,13 +355,16 @@ serve(async (req: Request) => {
           to: email,
           type: 'cold_job_invite',
           data: {
-            subject: `A painting job near ${job.quote_zip}, already bid at $${Math.round(Number(job.painter_payout_amount) || 0).toLocaleString('en-US')} for you: confirm and schedule it`,
+            subject: jobSubject({ qa, breakdown: summary.breakdown ?? [], placeName, zip: job.quote_zip, payout: Number(job.painter_payout_amount) || 0, timing: job }),
+            placeName,
+            guaranteedPrice: job.guaranteed_price,
+            estimatedDays: job.estimated_days,
             companyName,
             zipCode: job.quote_zip,
             payoutAmount: job.painter_payout_amount,
             timelineLabel: summary.timelineLabel,
             datesText: describeTiming(job),
-            qa: cleanScope(summary.qa, summary),
+            qa,
             conversation: scrubAll(summary.conversation ?? []),
             breakdown: summary.breakdown ?? [],
             inviteUrl,

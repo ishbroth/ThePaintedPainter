@@ -39,6 +39,7 @@ import ResumeSearch from './pages/ResumeSearch.tsx';
 import PainterReview from './pages/admin/PainterReview.tsx';
 import PainterConfirmSignup from './pages/painter/PainterConfirmSignup.tsx';
 import AcceptJob from './pages/painter/AcceptJob.tsx';
+import JobFiles from './pages/painter/JobFiles.tsx';
 import ForgotPassword from './pages/auth/ForgotPassword.tsx';
 import ResetPassword from './pages/auth/ResetPassword.tsx';
 import SignIn from './pages/auth/SignIn';
@@ -130,6 +131,7 @@ function App() {
                 <Route path="/admin/painter-review" element={<PainterReview />} />
                 <Route path="/painter/confirm-signup" element={<PainterConfirmSignup />} />
                 <Route path="/painter/accept-job" element={<AcceptJob />} />
+                <Route path="/painter/job-files" element={<JobFiles />} />
                 {/* Short links used in emails and push notifications. */}
                 <Route path="/customer/projects" element={<RedirectTo to="/customer/dashboard" />} />
                 <Route path="/painter/projects" element={<RedirectTo to="/painter/dashboard" />} />

@@ -23,6 +23,9 @@ import { verifyPrice, signCancel } from '../_shared/priceToken.ts'
 import { evaluateAvailability, isIsoDate, overbookTier } from '../_shared/availability.ts'
 import { estimateWorkingDays } from '../_shared/duration.ts'
 import { describeTiming } from '../_shared/offers.ts'
+import { jobSubject } from '../_shared/jobDocs.ts'
+import { placeNameForZip } from '../_shared/placeName.ts'
+import { scrubAll } from '../_shared/contactScrub.ts'
 import { cleanConversation, conversationRejected, conversationNote } from '../_shared/conversationLog.ts'
 import { painterBreakdown } from '../_shared/priceBreakdown.ts'
 import { cleanScope } from '../_shared/scopeSummary.ts'
@@ -304,6 +307,8 @@ serve(async (req: Request) => {
         status: searching ? 'searching_painter' : 'offer_sent',
         outreach_alongside: growMarket && !searching,
         offer_sent_at: new Date().toISOString(),
+        // nobody in range: the job closes if no painter has accepted it in 48 hours (send-reminders)
+        no_painter_deadline: searching ? new Date(Date.now() + 48 * 3600 * 1000).toISOString() : null,
         commission_rate: COMMISSION_RATE,
         painter_payout_amount: painterPayoutAmount,
         deposit_amount: depositAmount,
@@ -390,6 +395,9 @@ serve(async (req: Request) => {
     // --------------------------------------------------------------------
     const customerFirstName = customer.name.trim().split(/\s+/)[0] || 'A customer'
 
+    const placeName = await placeNameForZip(quoteZip, customer.city ?? null)
+    const offerQa = cleanScope(qa, { conversation, breakdown })
+
     const emailResults = await Promise.allSettled(
       notifiedPainters.map(async (painter) => {
         const locationLabel = await offerLocationLabel(supabase, painter)
@@ -408,6 +416,10 @@ serve(async (req: Request) => {
             to: painter.email,
             type: 'job_offer_available',
             data: {
+              subject: jobSubject({ qa: offerQa, breakdown, placeName, zip: quoteZip, payout: painterPayoutAmount, timing: { customer_start_date: claimTiming.startDate, customer_end_date: claimTiming.endDate, customer_preferred_date: preferredDate || null, dates_flexible: claimTiming.flexible, timeline: claimTiming.timeline } }),
+              placeName,
+              companyName: painter.company_name,
+              guaranteedPrice,
               customerFirstName,
               locationLabel,
               zipCode: quoteZip,
@@ -417,8 +429,8 @@ serve(async (req: Request) => {
               customerPreferredDate: preferredDate || null,
               payoutAmount: painterPayoutAmount,
               acceptUrl,
-              qa,
-              conversation,
+              qa: offerQa,
+              conversation: scrubAll(conversation ?? []),
               conversationNote: conversationNote(conversation),
               breakdown,
               photos: photos ?? [],

@@ -5,6 +5,8 @@ import { conversationNote } from './conversationLog.ts'
 import { scrubAll } from './contactScrub.ts'
 import { offerLocationLabel } from './locationLabel.ts'
 import { cleanScope } from './scopeSummary.ts'
+import { jobSubject, type Line } from './jobDocs.ts'
+import { placeNameForZip } from './placeName.ts'
 
 // deno-lint-ignore no-explicit-any
 type Supabase = any
@@ -21,6 +23,8 @@ export interface OfferJob {
   timeline: string | null
   estimated_days: number | null
   painter_payout_amount: number | null
+  guaranteed_price?: number | null
+  customer_city?: string | null
   project_summary: { qa?: unknown[]; timelineLabel?: string; conversation?: string[]; breakdown?: { description: string; amount: number; removed?: boolean }[] } | null
   photos: unknown[] | null
 }
@@ -55,6 +59,10 @@ export async function sendPainterOffer(
   const frontendUrl = Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'
   const first = job.customer_name.trim().split(/\s+/)[0] || 'A customer'
   const locationLabel = await offerLocationLabel(supabase, painter)
+  const { data: company } = await supabase.from('painters').select('company_name').eq('id', painter.id).maybeSingle()
+  const placeName = await placeNameForZip(job.quote_zip, job.customer_city ?? null)
+  const qa = cleanScope(job.project_summary?.qa, job.project_summary)
+  const breakdown: Line[] = job.project_summary?.breakdown ?? []
   await notify(supabase, {
     userId: painter.user_id,
     type: 'new_offer',
@@ -69,6 +77,10 @@ export async function sendPainterOffer(
       to: painter.email,
       type: 'job_offer_available',
       data: {
+        subject: jobSubject({ qa, breakdown, placeName, zip: job.quote_zip, payout: Number(job.painter_payout_amount) || 0, timing: job }),
+        placeName,
+        companyName: company?.company_name,
+        guaranteedPrice: job.guaranteed_price,
         customerFirstName: first,
         locationLabel,
         zipCode: job.quote_zip,
@@ -78,9 +90,9 @@ export async function sendPainterOffer(
         customerPreferredDate: job.customer_preferred_date,
         payoutAmount: job.painter_payout_amount,
         acceptUrl: `${frontendUrl}/painter/accept-job?token=${job.claim_token}&painter_id=${painter.id}`,
-        qa: cleanScope(job.project_summary?.qa, job.project_summary),
+        qa,
         conversation: scrubAll(job.project_summary?.conversation ?? []),
-        breakdown: job.project_summary?.breakdown ?? [],
+        breakdown,
         conversationNote: conversationNote(job.project_summary?.conversation ?? []),
         photos: job.photos ?? [],
       },

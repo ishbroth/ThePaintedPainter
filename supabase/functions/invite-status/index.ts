@@ -6,8 +6,8 @@
 // The page asks this function what became of the job so it can say so, instead of letting a company sign up for a job that is gone.
 //
 // POST { token }  ->  { state: 'open' | 'taken' | 'cancelled' | 'closed' }
-//   open       nobody has the job yet (a company that signs up and is approved will be offered it)
-//   taken      another painter has been given or has accepted the job
+//   open       nobody has accepted the job and a company that signs up and is approved can still be offered it
+//   taken      another painter has accepted the job
 //   cancelled  the customer cancelled the request
 //   closed     the job ran out its 48 hours with no painter, or is otherwise over
 // Nothing about the customer or the job is returned, only the state. An unknown token is treated as 'open' (the page just shows the form).
@@ -17,6 +17,7 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
+import { inviteState } from '../_shared/inviteState.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -27,9 +28,6 @@ const corsHeaders = {
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
 }
-
-const OPEN = ['searching_painter', 'needs_new_painter']
-const TAKEN = ['offer_sent', 'painter_accepted', 'confirmed', 'completed']
 
 serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -48,14 +46,8 @@ serve(async (req: Request) => {
     const { data: lead } = await supabase.from('outreach_leads').select('job_id').eq('invite_token', token).maybeSingle()
     if (!lead) return json({ state: 'open' })
 
-    const { data: job } = await supabase.from('quote_selections').select('status').eq('id', lead.job_id).maybeSingle()
-    if (!job) return json({ state: 'closed' })
-
-    const state = OPEN.includes(job.status) ? 'open'
-      : TAKEN.includes(job.status) ? 'taken'
-      : job.status === 'cancelled' ? 'cancelled'
-      : 'closed'
-    return json({ state })
+    const { data: job } = await supabase.from('quote_selections').select('status, outreach_alongside').eq('id', lead.job_id).maybeSingle()
+    return json({ state: inviteState(job) })
   } catch (error) {
     console.error('Error in invite-status:', error)
     // never block the signup form on a lookup failure

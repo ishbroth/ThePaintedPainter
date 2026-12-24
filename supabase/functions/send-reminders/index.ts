@@ -14,7 +14,7 @@
 //   confirm_nudge   painter sent dates, customer silent (24h) -> customer
 //   suggestions_expired  72-hour "pick another painter" window ended -> job closed, customer told
 //   complete_nudge  confirmed job started 2+ days ago         -> painter ("mark completed")
-//   no_painter_expired  a job nobody in the area took within 48 hours -> job closed, customer told (nothing charged)
+//   no_painter_expired  a job with no painter in range that nobody accepted within 48 hours -> job closed, customer told (nothing charged)
 //
 // Deploy:
 //   supabase functions deploy send-reminders --no-verify-jwt
@@ -162,17 +162,18 @@ serve(async (req: Request) => {
   }
 
   // ---- no_painter_expired: nobody in the area took the job within 48 hours ----
-  // (A deposit is only ever collected after a painter accepts, so a job still searching has nothing to refund; the customer is told
+  // Still searching, or offered to painters approved since and not accepted by any of them.
+  // (A deposit is only ever collected after a painter accepts, so such a job has nothing to refund; the customer is told
   // they were not charged.)
   {
     const { data: jobs } = await supabase
       .from('quote_selections').select('id, customer_id, customer_email, customer_name, quote_zip, deposit_status')
-      .eq('status', 'searching_painter')
-      .lt('offer_sent_at', new Date(Date.now() - 2 * DAY).toISOString())
+      .in('status', ['searching_painter', 'offer_sent'])
+      .lt('no_painter_deadline', new Date().toISOString())
     for (const j of jobs ?? []) {
       const { error } = await supabase.from('quote_selections')
         .update({ status: 'expired' })
-        .eq('id', j.id).eq('status', 'searching_painter')
+        .eq('id', j.id).in('status', ['searching_painter', 'offer_sent'])
       if (error) continue
       await notify(supabase, {
         userId: j.customer_id, type: 'request_expired', title: 'We couldn\'t find a painter this time',

@@ -105,6 +105,7 @@ serve(async (req: Request) => {
       .from('quote_selections')
       .update({
         status: 'needs_new_painter',
+        no_painter_deadline: null,
         declined_painters: declined,
         fallback_token: fallbackToken,
         fallback_expires_at: expiresAt.toISOString(),

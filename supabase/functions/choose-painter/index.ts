@@ -116,7 +116,7 @@ serve(async (req: Request) => {
       })
       .eq('id', job.id)
       .eq('status', 'needs_new_painter')
-      .select('id, claim_token, quote_zip, customer_name, customer_preferred_date, customer_start_date, customer_end_date, dates_flexible, timeline, estimated_days, painter_payout_amount, project_summary, photos')
+      .select('id, claim_token, quote_zip, customer_name, customer_preferred_date, customer_start_date, customer_end_date, dates_flexible, timeline, estimated_days, painter_payout_amount, guaranteed_price, customer_city, project_summary, photos')
       .maybeSingle()
     if (error) throw error
     if (!updated) return json({ error: 'This request was already updated.' }, 409)

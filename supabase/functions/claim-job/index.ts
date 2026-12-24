@@ -156,7 +156,7 @@ serve(async (req: Request) => {
     // Atomic claim: only succeeds if the job is still open.
     const { data: updated, error: updateError } = await supabase
       .from('quote_selections')
-      .update({ status: 'painter_accepted', accepted_by: painterId, accepted_at: new Date().toISOString() })
+      .update({ status: 'painter_accepted', accepted_by: painterId, accepted_at: new Date().toISOString(), no_painter_deadline: null })
       .eq('id', job.id)
       .eq('status', 'offer_sent')
       .select('id')
