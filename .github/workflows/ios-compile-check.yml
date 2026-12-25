@@ -1,0 +1,35 @@
+name: iOS compile check
+
+# Builds the iPhone app for the simulator on a GitHub-hosted Mac, with no signing and no upload, just to see that the Swift code compiles (the speech plugin especially,
+# which cannot be compiled on Windows). Run it by hand: Actions > "iOS compile check" > Run workflow. It takes a few minutes and costs nothing in TestFlight builds.
+
+on:
+  workflow_dispatch:
+  push:   # (a change to this file checks itself)
+    paths: ['.github/workflows/ios-compile-check.yml']
+
+jobs:
+  compile:
+    runs-on: xcode-27   # (GitHub's Mac with Xcode 27 and the iOS 27 SDK)
+    timeout-minutes: 45
+    steps:
+      - run: xcodebuild -version
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build:app
+      - run: npx cap sync ios
+
+      - name: Build for the simulator
+        working-directory: ios/App
+        run: |
+          xcodebuild build \
+            -project App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -E 'error:|ITMS|fatal' build.log | head -8 | sed 's/^/::error::/'; tail -60 build.log; exit 1; }
