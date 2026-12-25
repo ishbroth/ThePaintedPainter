@@ -585,7 +585,7 @@ ${body}
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">
 <tr><td align="center" style="padding:6px 0 18px;font-family:${FONT};font-size:24px;font-weight:700;color:#2563eb;">The Painted Painter</td></tr>
 <tr><td style="background:#ffffff;border:1px solid #e5e7eb;border-radius:8px;padding:28px;font-family:${FONT};font-size:16px;line-height:1.6;color:#1a1a1a;">
-  <p style="margin-top:0;font-size:19px;font-weight:700;">${escapeHtml(leadFor(data))}</p>
+  <p style="margin-top:0;font-size:19px;font-weight:700;">${escapeHtml(leadFor(data).replace("it's already priced and you'd", "it's already priced, you'd").replace(/\.$/, "...and you don't have to pay anything to get it."))}</p>
   ${button(data.inviteUrl, 'Claim this job', '#16a34a', true)}
   <p>This is an invitation from The Painted Painter, a marketplace that connects homeowners with local painting companies. A homeowner near <strong>ZIP ${escapeHtml(data.zipCode)}</strong> just accepted a price for this job, and we'd like you to have it.</p>
   <p style="margin:16px 0;padding:14px 16px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;font-size:17px;"><strong>This isn't a lead. It's a real job, already bid and ready to go.</strong> The customer has already agreed to the price. All you have to do is confirm it and schedule it.</p>
