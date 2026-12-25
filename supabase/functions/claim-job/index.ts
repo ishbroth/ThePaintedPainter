@@ -28,6 +28,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import { ensureDraft } from '../_shared/contractStore.ts'
 import { notify } from '../_shared/notify.ts'
 import { describeTiming } from '../_shared/offers.ts'
+import { needsAccount } from '../_shared/customerAccount.ts'
 import { estimateWorkingDays } from '../_shared/duration.ts'
 import { cleanScope } from '../_shared/scopeSummary.ts'
 import { scrubAll } from '../_shared/contactScrub.ts'
@@ -112,7 +113,7 @@ serve(async (req: Request) => {
     // Look up the job to confirm the token matches and this painter was eligible.
     const { data: job, error: jobError } = await supabase
       .from('quote_selections')
-      .select('id, status, selection_type, selected_painter_id, notified_painters, customer_id, customer_email, guaranteed_price, customer_preferred_date, quote_zip, painter_payout_amount, project_summary, photos, customer_start_date, customer_end_date, dates_flexible, timeline, customer_preferred_date, estimated_days')
+      .select('id, status, selection_type, selected_painter_id, notified_painters, customer_id, customer_email, guaranteed_price, customer_preferred_date, quote_zip, painter_payout_amount, project_summary, photos, customer_start_date, customer_end_date, dates_flexible, timeline, customer_preferred_date, estimated_days, customer_account_required')
       .eq('claim_token', token)
       .maybeSingle()
 
@@ -185,6 +186,7 @@ serve(async (req: Request) => {
 
       if (job.customer_email) {
         await send(job.customer_email, 'painter_accepted_notice', {
+          accountPending: await needsAccount(supabase, job),
           painterCompanyName: acceptedPainter?.company_name ?? 'A painter',
           guaranteedPrice: job.guaranteed_price,
           customerPreferredDate: job.customer_preferred_date,

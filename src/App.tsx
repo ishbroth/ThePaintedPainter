@@ -26,6 +26,7 @@ import PainterSignup from './pages/PainterSignup';
 import Support from './pages/Support';
 import PainterPublicProfile from './pages/PainterPublicProfile';
 import ConfirmJob from './pages/ConfirmJob';
+import ConfirmAccount from './pages/ConfirmAccount';
 import LeaveReview from './pages/LeaveReview';
 import PainterAvailability from './pages/painter/PainterAvailability.tsx';
 import PainterAddLocation from './pages/painter/PainterAddLocation.tsx';
@@ -118,6 +119,7 @@ function App() {
                 <Route path="/terms" element={<Terms />} />
                 <Route path="/painters/:id" element={<PainterPublicProfile />} />
                 <Route path="/confirm-job" element={<ConfirmJob />} />
+                <Route path="/confirm-account" element={<ConfirmAccount />} />
                 <Route path="/leave-review" element={<LeaveReview />} />
                 <Route path="/painter/availability" element={<PainterAvailability />} />
                 <Route path="/painter/confirm-date" element={<RedirectTo to="/painter/dashboard" />} />

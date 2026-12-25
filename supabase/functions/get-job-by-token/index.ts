@@ -19,6 +19,7 @@ import { applyCreditToDeposit } from '../_shared/creditMath.ts'
 import { describeTiming } from '../_shared/offers.ts'
 import { expireStaleJobs } from '../_shared/expiry.ts'
 import { contractGate } from '../_shared/contractStore.ts'
+import { needsAccount } from '../_shared/customerAccount.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -45,7 +46,7 @@ serve(async (req: Request) => {
 
     const { data: job, error } = await supabase
       .from('quote_selections')
-      .select('id, status, guaranteed_price, deposit_amount, deposit_status, accepted_by, confirmed_at, scheduled_date, scheduled_end_date, phase_label, date_state, painter_availability, customer_counter, estimated_days, customer_start_date, customer_end_date, dates_flexible, timeline, customer_preferred_date')
+      .select('id, status, guaranteed_price, deposit_amount, deposit_status, accepted_by, confirmed_at, scheduled_date, scheduled_end_date, phase_label, date_state, painter_availability, customer_counter, estimated_days, customer_start_date, customer_end_date, dates_flexible, timeline, customer_preferred_date, customer_email, customer_account_required')
       .eq('customer_confirm_token', token)
       .maybeSingle()
 
@@ -72,8 +73,15 @@ serve(async (req: Request) => {
       .eq('id', job.accepted_by)
       .maybeSingle()
 
+    const { data: pending } = await supabase.from('customer_signup_requests').select('email').eq('job_id', job.id).maybeSingle()
+
     return json({
       jobId: job.id,
+      // they chose a password when claiming and haven't confirmed yet: the page asks them to before the deposit
+      needsAccount: !paid && await needsAccount(supabase, job),
+      // false if the password they chose was never stored: the page sends them to the ordinary sign-up
+      accountReady: !!pending,
+      accountEmail: pending?.email ?? null,
       status: job.status,
       guaranteedPrice: job.guaranteed_price,
       depositAmount: job.deposit_amount,

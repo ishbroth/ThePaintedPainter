@@ -26,6 +26,8 @@ import { describeTiming } from '../_shared/offers.ts'
 import { jobSubject } from '../_shared/jobDocs.ts'
 import { placeNameForZip } from '../_shared/placeName.ts'
 import { scrubAll } from '../_shared/contactScrub.ts'
+import { sha256Hex } from '../_shared/hash.ts'
+import bcrypt from 'https://esm.sh/bcryptjs@2.4.3'
 import { cleanConversation, conversationRejected, conversationNote } from '../_shared/conversationLog.ts'
 import { painterBreakdown } from '../_shared/priceBreakdown.ts'
 import { cleanScope } from '../_shared/scopeSummary.ts'
@@ -73,6 +75,8 @@ interface ClaimRequest {
   timeline: string
   timelineLabel: string
   qa: ResponseQA[]
+  /** Sent by a signed-out customer: the password for the account they confirm later. */
+  accountPassword?: string
   /** Everything the customer typed in the chat, in order, so painters can read it. */
   conversation?: string[]
   /** The itemized price the customer saw: [{ description, amount, removed? }] (removed = the customer took it off). Shown to the painter scaled to their payout. */
@@ -114,7 +118,7 @@ serve(async (req: Request) => {
     const body = await req.json() as ClaimRequest
     const {
       selectionType, selectedPainterId, guaranteedPrice, quoteZip, customer, timeline, timelineLabel, qa,
-      preferredDate, parentQuoteId, phaseLabel, photos, priceToken, timing, resumeState, resumeToken,
+      preferredDate, parentQuoteId, phaseLabel, photos, priceToken, timing, resumeState, resumeToken, accountPassword,
     } = body
 
     const conversation = cleanConversation(body.conversation)
@@ -207,6 +211,24 @@ serve(async (req: Request) => {
     if (bearer && bearer !== anonKey) {
       const { data: userData } = await supabase.auth.getUser(bearer)
       verifiedCustomerId = userData?.user?.id ?? null
+    }
+
+    // A signed-out customer chooses a password here; the account is created when they confirm their email (confirm-customer-account).
+    // Copies of the app from before this don't send one, and carry on as before.
+    const accountEmail = String(customer.email).trim().toLowerCase()
+    const wantsAccount = !verifiedCustomerId && typeof accountPassword === 'string'
+    if (wantsAccount) {
+      if (accountPassword.length < 6 || accountPassword.length > 72) {
+        return new Response(JSON.stringify({ error: 'Your password needs to be 6 to 72 characters.' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+      }
+      const { data: exists, error: existsError } = await supabase.rpc('auth_email_exists', { p_email: accountEmail })
+      if (existsError) throw existsError
+      if (exists) {
+        return new Response(
+          JSON.stringify({ error: 'You already have an account with this email. Enter that password to continue, or use "Forgot password" on the sign-in page.', code: 'account_exists' }),
+          { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        )
+      }
     }
 
     // --------------------------------------------------------------------
@@ -320,6 +342,7 @@ serve(async (req: Request) => {
         estimated_days: durationDays,
         resume_state: resumeJson,
         customer_id: verifiedCustomerId,
+        customer_account_required: wantsAccount,
         parent_quote_id: parentQuoteId || null,
         phase_label: phaseLabel || null,
       })
@@ -327,6 +350,30 @@ serve(async (req: Request) => {
       .single()
 
     if (insertError || !inserted) throw insertError ?? new Error('Failed to create job record')
+
+    if (wantsAccount) {
+      // never blocks the job: without this the booking page sends them to the ordinary sign-up instead
+      try {
+        const token = Array.from(crypto.getRandomValues(new Uint8Array(32))).map((b) => b.toString(16).padStart(2, '0')).join('')
+        const { error: requestError } = await supabase.from('customer_signup_requests').insert({
+          job_id: inserted.id, email: accountEmail, token_hash: await sha256Hex(token), password_hash: bcrypt.hashSync(accountPassword as string, 10),
+          display_name: customer.name.trim(), phone: customer.phone.trim(),
+        })
+        if (requestError) throw requestError
+        const res = await fetch(`${supabaseUrl}/functions/v1/send-email`, {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${serviceRoleKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            to: accountEmail,
+            type: 'customer_account_confirm',
+            data: { customerName: customer.name.trim().split(/\s+/)[0], confirmUrl: `${Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'}/confirm-account?token=${token}` },
+          }),
+        })
+        if (!res.ok) console.error('account confirmation email failed:', await res.text())
+      } catch (err) {
+        console.error('account request failed:', err)
+      }
+    }
 
     // A claim made from a reloaded search replaces the request the declined painter left open.
     if (resumeToken) {
@@ -376,6 +423,7 @@ serve(async (req: Request) => {
           zipCode: quoteZip,
           preferredDate: preferredDate || null,
           cancelUrl,
+          accountPending: wantsAccount,
         }),
         // Invite local painting companies (best effort: this does nothing until the discovery keys are set up)
         fetch(`${supabaseUrl}/functions/v1/outreach-painters`, {
@@ -385,7 +433,7 @@ serve(async (req: Request) => {
         }).catch((err) => console.error('outreach failed:', err)),
       ])
       return new Response(
-        JSON.stringify({ success: true, noPainters: true, quoteSelectionId: inserted.id, notifiedCount: 0 }),
+        JSON.stringify({ success: true, noPainters: true, quoteSelectionId: inserted.id, notifiedCount: 0, accountPending: wantsAccount }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       )
     }
@@ -451,6 +499,7 @@ serve(async (req: Request) => {
           customerName: customer.name.trim().split(/\s+/)[0],
           guaranteedPrice,
           depositAmount,
+          accountPending: wantsAccount,
           painterName: selectionType === 'specific_painter' ? notifiedPainters[0]?.company_name : null,
           preferredDate: preferredDate || null,
           cancelUrl: `${Deno.env.get('FRONTEND_URL') ?? 'https://thepaintedpainter.com'}/cancel-claim?token=${encodeURIComponent(await signCancel(inserted.id))}`,
@@ -471,7 +520,7 @@ serve(async (req: Request) => {
     const notifiedCount = emailResults.filter((r) => r.status === 'fulfilled').length
 
     return new Response(
-      JSON.stringify({ success: true, quoteSelectionId: inserted.id, notifiedCount }),
+      JSON.stringify({ success: true, quoteSelectionId: inserted.id, notifiedCount, accountPending: wantsAccount }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     )
   } catch (error) {

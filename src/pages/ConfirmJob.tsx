@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { supabaseUrl, supabaseAnonKey } from '../lib/supabase';
 import { startDepositCheckout, createDepositCheckout, DEPOSIT_ALREADY_MARKED_PAID } from '../lib/payments/stripe';
 import CheckoutSheet from '../components/payments/CheckoutSheet';
@@ -7,6 +7,7 @@ import { goToCheckout, onResume } from '../lib/native';
 import { addDaysIso, fmtDate, fmtRange, todayIso } from '../lib/dates';
 import AddToCalendar from '../components/AddToCalendar';
 import ContractWorkspace from '../components/contracts/ContractWorkspace';
+import { confirmCustomerAccount } from '../lib/confirmCustomerAccount';
 
 interface JobDetails {
   jobId: string;
@@ -25,6 +26,10 @@ interface JobDetails {
   counter: null | { start: string; end: string; note?: string };
   estimatedDays: number | null;
   customerTiming: string;
+  /** The account they asked for when claiming the price still needs confirming before the deposit. */
+  needsAccount?: boolean;
+  accountReady?: boolean;
+  accountEmail?: string | null;
   /** Where the contract stands: the deposit can only be paid once a version is accepted and nothing newer waits for an answer. */
   contract?: { ok: boolean; pending: boolean; accepted: boolean; reason?: string };
   // Contact details arrive only after the deposit is paid.
@@ -59,6 +64,10 @@ const ConfirmJob = () => {
   const [sheet, setSheet] = useState<{ clientSecret: string; publishableKey: string } | null>(null);
   const [justPaid, setJustPaid] = useState(false);
 
+  // what they typed over the account email, a new password if any, and the address a link went to
+  const [accountEmail, setAccountEmail] = useState<string | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [linkSentTo, setLinkSentTo] = useState('');
   const [windowIndex, setWindowIndex] = useState(0);
   const [startDate, setStartDate] = useState('');
   const [suggesting, setSuggesting] = useState(false);
@@ -122,6 +131,17 @@ const ConfirmJob = () => {
     } finally {
       setBusy(false);
     }
+  };
+
+  const confirmAccount = async () => {
+    setBusy(true);
+    setError('');
+    setLinkSentTo('');
+    const { error: problem, sentTo } = await confirmCustomerAccount({ jobToken: token, email: accountEmail ?? undefined, password: newPassword || undefined });
+    if (problem) setError(problem);
+    else if (sentTo) setLinkSentTo(sentTo);
+    else await load();
+    setBusy(false);
   };
 
   const handleConfirmAndPay = async () => {
@@ -221,6 +241,25 @@ const ConfirmJob = () => {
               Your timing: {job.customerTiming}{estimate ? ` · Expected time on site: ${estimate}` : ''}
             </p>
           </div>
+
+          {job.needsAccount && (
+            <div style={card}>
+              <p style={{ margin: '0 0 10px', fontWeight: 700 }}>Hold on, we need to confirm your account first. This is necessary to keep track of the project's schedule on both ends and ensure completion of the job!</p>
+              {job.accountReady ? (
+                <>
+                  <label style={label}>Email</label>
+                  <input type="email" style={input} value={accountEmail ?? job.accountEmail ?? ''} onChange={(e) => setAccountEmail(e.target.value)} autoComplete="email" />
+                  <label style={{ ...label, marginTop: 8 }}>Password</label>
+                  <input type="password" style={input} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="•••••••• (the one you chose)" autoComplete="new-password" />
+                  <p style={{ margin: '4px 0 10px', color: 'var(--text-faint)', fontSize: '0.8rem' }}>Leave it blank to keep your password, or type a new one.</p>
+                  <button style={{ ...primaryBtn, opacity: busy ? 0.6 : 1 }} disabled={busy} onClick={confirmAccount}>Confirm my account</button>
+                  {linkSentTo && <p style={{ margin: '10px 0 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>We sent a link to {linkSentTo}. Press it to finish, then come back here to pay.</p>}
+                </>
+              ) : (
+                <Link to="/auth/customer-sign-up" style={{ color: 'var(--accent-blue)', fontWeight: 700 }}>Create your account with this email</Link>
+              )}
+            </div>
+          )}
 
           {job.dateState === 'awaiting_painter_dates' && (
             <div style={card}>
@@ -324,10 +363,11 @@ const ConfirmJob = () => {
               </p>
               <ContractWorkspace auth={{ kind: 'token', token }} compact onChange={load} />
               <div style={card}>
-                <button style={{ ...primaryBtn, opacity: busy || !job.contract?.ok ? 0.6 : 1 }} disabled={busy || !job.contract?.ok} onClick={handleConfirmAndPay}>
+                <button style={{ ...primaryBtn, opacity: busy || !job.contract?.ok || job.needsAccount ? 0.6 : 1 }} disabled={busy || !job.contract?.ok || job.needsAccount} onClick={handleConfirmAndPay}>
                   {busy ? 'Starting checkout…' : job.payCents === 0 && (job.creditCents ?? 0) > 0 ? 'Confirm & use my Painter Credit' : `Confirm & pay ${(job.creditCents ?? 0) > 0 ? dollarsAndCents(job.payCents ?? 0) : currency(job.depositAmount)} deposit`}
                 </button>
                 <p style={{ margin: '10px 0 0', color: 'var(--text-secondary)', fontSize: '0.85rem' }}>{REFUND_TERMS}</p>
+                {job.needsAccount && <p style={{ margin: '8px 0 0', color: 'var(--text-faint)', fontSize: '0.85rem' }}>Confirm your account above to continue to the deposit.</p>}
                 {!job.contract?.ok && (
                   <p style={{ margin: '8px 0 0', color: 'var(--text-faint)', fontSize: '0.85rem' }}>{job.contract?.reason ?? 'Accept your contract above to continue to the deposit.'}</p>
                 )}

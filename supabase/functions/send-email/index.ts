@@ -57,6 +57,7 @@ const EMAIL_TYPE_MAP: Record<string, string> = {
   painter_rejected: 'Update on your painter application',
   new_notification: 'You have a new notification',
   claim_received: 'We received your request — your price is locked',
+  customer_account_confirm: 'Confirm your account',
   no_painter_alert: 'A job needs a painter',
   cold_job_invite: 'A painting job near you, already bid and ready to confirm',
   claim_searching: 'We\'re finding a painter for you',
@@ -537,7 +538,7 @@ ${body}
         <p>Good news — <strong>${data.painterCompanyName || 'a painter'}</strong> accepted your job at ${formatMoney(data.guaranteedPrice)}.</p>
         <p>They're picking a start date now. We'll email you again as soon as it's set, with a link to confirm and pay your deposit.</p>
         ${data.customerPreferredDate ? `<p>Your requested date: <strong>${data.customerPreferredDate}</strong></p>` : ''}
-        ${data.projectsUrl ? button(data.projectsUrl, 'View my project') : '<p style="margin-top: 8px; font-size: 13px; color: #6b7280;">Create an account with this email to follow your project, get reminders and earn loyalty points.</p>'}
+        ${data.projectsUrl ? button(data.projectsUrl, 'View my project') : data.accountPending ? '<p style="margin-top: 8px; font-size: 13px; color: #6b7280;">Confirm your account (we emailed you a link) so you are ready to pay your deposit.</p>' : '<p style="margin-top: 8px; font-size: 13px; color: #6b7280;">Create an account with this email to follow your project, get reminders and earn loyalty points.</p>'}
       `)
 
     case 'job_taken':
@@ -665,6 +666,13 @@ ${body}
         ${data.link ? button(data.link, 'Start a new price') : ''}
       `)
 
+    case 'customer_account_confirm':
+      return wrap(`
+        <p style="margin-top:0;">Hi ${data.customerName || 'there'}, your request is in. Confirm your account so you can follow it and, when a painter accepts, pay your deposit.</p>
+        ${button(data.confirmUrl, 'Confirm my account', '#16a34a', true)}
+        <p style="margin:10px 0 0;font-size:13px;color:#6b7280;">This link does not expire. If you didn't make this request, ignore this email and no account is created.</p>
+      `)
+
     case 'claim_received':
       return wrap(`
         <p style="margin-top:0;">Hi ${data.customerName || 'there'}, we've got your request and your price is locked in.</p>
@@ -682,7 +690,7 @@ ${body}
           <li>After the deposit, we share contact details so you can coordinate directly.</li>
         </ol>
         ${data.cancelUrl ? `<p style="margin:22px 0 4px;font-size:13px;color:#6b7280;">Changed your mind? You can cancel this request. You'll lose this guaranteed price.</p>${button(escapeHtml(data.cancelUrl), 'Cancel request', '#dc2626')}` : ''}
-        ${data.projectsUrl ? button(data.projectsUrl, 'Track this in My Projects') : '<p style="font-size:13px;color:#6b7280;">Tip: create an account with this email to track your project, get reminders and earn loyalty points.</p>'}
+        ${data.projectsUrl ? button(data.projectsUrl, 'Track this in My Projects') : data.accountPending ? '<p style="font-size:13px;color:#6b7280;">We also sent you an email to confirm your account. You will need that done before paying a deposit.</p>' : '<p style="font-size:13px;color:#6b7280;">Tip: create an account with this email to track your project, get reminders and earn loyalty points.</p>'}
       `)
 
     case 'painter_suspended': {

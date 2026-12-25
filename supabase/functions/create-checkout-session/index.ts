@@ -26,6 +26,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import Stripe from 'https://esm.sh/stripe@13.10.0?target=deno'
 import { expireStaleJobs } from '../_shared/expiry.ts'
 import { contractGate } from '../_shared/contractStore.ts'
+import { needsAccount } from '../_shared/customerAccount.ts'
 import { skipsPayment } from '../_shared/depositBypass.ts'
 import { confirmDepositPaid } from '../_shared/depositPaid.ts'
 import { availableCredit } from '../_shared/credits.ts'
@@ -58,7 +59,7 @@ serve(async (req: Request) => {
     const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } })
     const { data: job } = await supabase
       .from('quote_selections')
-      .select('id, status, date_state, deposit_status, deposit_amount, scheduled_date, accepted_by')
+      .select('id, status, date_state, deposit_status, deposit_amount, scheduled_date, accepted_by, customer_email, customer_account_required')
       .eq('customer_confirm_token', confirmToken)
       .maybeSingle()
 
@@ -75,6 +76,8 @@ serve(async (req: Request) => {
 
     const gate = await contractGate(supabase, job.id)
     if (!gate.ok) return json({ error: gate.reason, code: 'contract_required' }, 409)
+
+    if (await needsAccount(supabase, job)) return json({ error: 'Please confirm your account before paying the deposit.', code: 'account_required' }, 409)
 
     const depositCents = Math.round(Number(job.deposit_amount) * 100)
     if (!Number.isFinite(depositCents) || depositCents < 50) return json({ error: 'This job has no valid deposit amount.' }, 409)

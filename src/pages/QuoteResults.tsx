@@ -478,7 +478,12 @@ const ClaimPriceModal = ({
   onPriceExpired: () => void;
   onClose: () => void;
 }) => {
-  const { user, profile } = useAuth();
+  const { user, profile, signIn } = useAuth();
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [accountPending, setAccountPending] = useState(false);
+  // decided when the popup opens, so the fields don't vanish if signing in succeeds halfway through sending
+  const [signedOut] = useState(!user);
   const [name, setName] = useState(ctx.contactName || profile?.display_name || '');
   const [email, setEmail] = useState(ctx.contactEmail || user?.email || '');
   const [phone, setPhone] = useState(ctx.contactPhone || profile?.phone || '');
@@ -514,11 +519,21 @@ const ClaimPriceModal = ({
       setError('Please fill in all fields.');
       return;
     }
+    const newAccount = signedOut && !user;
+    if (newAccount && password.length < 6) {
+      setError('Choose a password of at least 6 characters.');
+      return;
+    }
+    if (newAccount && password !== confirmPassword) {
+      setError('Those passwords don\'t match.');
+      return;
+    }
     setSubmitting(true);
     setError('');
     try {
-      const { data, error: invokeError } = await supabase.functions.invoke('submit-quote-claim', {
+      const send = (accountPassword?: string) => supabase.functions.invoke('submit-quote-claim', {
         body: {
+          accountPassword,
           selectionType: target.selectionType,
           selectedPainterId: target.selectionType === 'specific_painter' ? target.painter.id : undefined,
           guaranteedPrice,
@@ -539,11 +554,20 @@ const ClaimPriceModal = ({
         },
       });
 
+      // supabase-js hides the body of non-2xx responses; read it so the customer sees the real reason
+      const reason = async (r: Awaited<ReturnType<typeof send>>) => {
+        const res = (r.error as { context?: Response } | null)?.context;
+        return (r.data ?? (res && typeof res.json === 'function' ? await res.clone().json().catch(() => null) : null)) as { error?: string; code?: string } | null;
+      };
+      let reply = await send(newAccount ? password : undefined);
+      // the email already has an account: sign them in with the password they typed and send it as theirs
+      if (newAccount && reply.error && (await reason(reply))?.code === 'account_exists' && !(await signIn(email.trim(), password)).error) {
+        reply = await send();
+      }
+      const { data, error: invokeError } = reply;
+
       if (invokeError || data?.error) {
-        // supabase-js hides the body of non-2xx responses; read it so the customer sees the real reason.
-        let body: { error?: string; code?: string } | null = data ?? null;
-        const res = (invokeError as { context?: Response } | null)?.context;
-        if (!body && res && typeof res.json === 'function') body = await res.json().catch(() => null);
+        const body = await reason(reply);
         if (body?.code === 'price_expired') {
           setError('This price has expired, so we\'re refreshing your results.');
           setTimeout(onPriceExpired, 1200);
@@ -555,6 +579,7 @@ const ClaimPriceModal = ({
       }
 
       onClaimed();
+      setAccountPending(!!data.accountPending);
       if (data.noPainters) {
         setNoPainters(true);
         return;
@@ -588,6 +613,7 @@ const ClaimPriceModal = ({
             <ul style={{ margin: '12px 0 0 18px', padding: 0, color: 'var(--text-secondary)', fontSize: '0.92rem', lineHeight: 1.6 }}>
               <li>You haven't been charged. A deposit is only collected after a painter accepts your job and you agree on a start date.</li>
               <li>If we can't find a painter within 48 hours, we'll let you know. Any deposit you've paid for this job is refunded automatically.</li>
+              {accountPending && <li>We emailed you a link to confirm your account. You'll need that done before paying a deposit.</li>}
               <li>The details of your job have been sent to us, and we're inviting local painting companies to take it. We'll email you at <strong>{email}</strong> the moment a painter accepts.</li>
             </ul>
             <button onClick={onClose} style={{ marginTop: 16, padding: '10px 20px', borderRadius: 10, border: 'none', background: 'var(--accent-blue)', color: 'var(--accent-blue-ink)', fontWeight: 700, cursor: 'pointer' }}>
@@ -608,6 +634,7 @@ const ClaimPriceModal = ({
                 we'll email you at <strong>{email}</strong> so you can confirm and secure your painter.
               </p>
             )}
+            {accountPending && <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>We also emailed you a link to confirm your account. You'll need that done before paying a deposit.</p>}
             <button onClick={onClose} style={{ marginTop: 12, padding: '10px 20px', borderRadius: 10, border: 'none', background: 'var(--accent-blue)', color: 'var(--accent-blue-ink)', fontWeight: 700, cursor: 'pointer' }}>
               Done
             </button>
@@ -646,6 +673,13 @@ const ClaimPriceModal = ({
               <div style={{ fontSize: '0.8rem', fontWeight: 700, letterSpacing: 0.4, color: 'var(--text-secondary)', textTransform: 'uppercase', marginTop: 6 }}>Your contact info</div>
               <input placeholder="Full name" value={name} onChange={(e) => setName(e.target.value)} style={inputStyle} autoComplete="name" />
               <input placeholder="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} style={inputStyle} autoComplete="email" />
+              {signedOut && (
+                <>
+                  <input placeholder="Choose a password (6+ characters)" type="password" value={password} onChange={(e) => setPassword(e.target.value)} style={inputStyle} autoComplete="new-password" />
+                  <input placeholder="Confirm password" type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} style={inputStyle} autoComplete="new-password" />
+                  <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>This creates your account. Already have one? Enter its password in both boxes.</p>
+                </>
+              )}
               <input placeholder="Phone" type="tel" value={phone} onChange={(e) => setPhone(formatPhone(e.target.value))} style={inputStyle} autoComplete="tel" />
               <div>
                 <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
