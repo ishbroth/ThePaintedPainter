@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, ProtectedRoute } from './lib/auth/index.ts';
 import { ThemeProvider } from './lib/theme/index.ts';
 import Header from './components/Header';
+import AppBanner from './components/AppBanner';
 import ThemeToggle from './components/ThemeToggle';
 import SiteBackground from './components/SiteBackground';
 import { ThemeAccountSync } from './components/ThemeAccountSync';
@@ -96,6 +97,7 @@ function App() {
           <SiteBackground />
           <VoiceCheck />
           <div className="min-h-screen flex flex-col" style={{ position: 'relative', zIndex: 1 }}>
+            <AppBanner />
             <ThemeToggle />
             <Header />
             <AuthRedirectBanner />

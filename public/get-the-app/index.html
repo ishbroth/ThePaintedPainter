@@ -69,7 +69,7 @@
       var isAndroid = /Android/i.test(ua);
       var $ = function (id) { return document.getElementById(id); };
       var show = function (id) { $(id).classList.remove('hide'); };
-      var links = { appStoreUrl: '', playOptInUrl: 'https://play.google.com/apps/testing/com.paintedpainter.app', playStoreUrl: 'https://play.google.com/store/apps/details?id=com.paintedpainter.app', testersGroupUrl: '', contactEmail: 'contact@thepaintedpainter.com' };
+      var links = { appStoreUrl: 'https://apps.apple.com/app/id6831801351', playOptInUrl: 'https://play.google.com/apps/testing/com.paintedpainter.app', playStoreUrl: 'https://play.google.com/store/apps/details?id=com.paintedpainter.app', testersGroupUrl: '', contactEmail: 'contact@thepaintedpainter.com' };
       function render() {
         if (links.appStoreUrl) { $('ios-live').classList.remove('hide'); $('ios-soon').classList.add('hide'); $('ios-link').href = links.appStoreUrl; }
         if (links.testersGroupUrl) { show('step-join-group'); $('group-link').href = links.testersGroupUrl; $('step-email').classList.add('hide'); }

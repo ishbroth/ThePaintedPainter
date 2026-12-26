@@ -1,6 +1,6 @@
 {
-  "_note": "Links the 'Get the app' page uses. Fill appStoreUrl once Apple approves the app (until then the page says 'coming soon' to iPhone visitors). testersGroupUrl is the Google Group that is the Play closed-testing tester list; until it is set the Android steps ask people to email their Google account instead.",
-  "appStoreUrl": "",
+  "_note": "Links the 'Get the app' page uses. The website banner (src/components/AppBanner.tsx) has its own copy of the App Store link. testersGroupUrl is the Google Group that is the Play closed-testing tester list; until it is set the Android steps ask people to email their Google account instead.",
+  "appStoreUrl": "https://apps.apple.com/app/id6831801351",
   "playOptInUrl": "https://play.google.com/apps/testing/com.paintedpainter.app",
   "playStoreUrl": "https://play.google.com/store/apps/details?id=com.paintedpainter.app",
   "testersGroupUrl": "",
