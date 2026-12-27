@@ -47,6 +47,13 @@
   .tag { font: 600 46px/1.2 'Barlow', sans-serif; color: #f2f5ff; width: 790px; margin-top: 30px; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
   .chips { display: grid; grid-template-columns: auto auto; gap: 16px; justify-content: start; margin-top: 26px; }
   .chips span { white-space: nowrap; text-align: center; font: 700 35px/1 'Barlow Condensed', sans-serif; letter-spacing: 2.6px; text-transform: uppercase; padding: 16px 23px; border: 3px solid var(--orange); border-radius: 14px; background: linear-gradient(rgba(70,30,30,.6), rgba(30,16,28,.75)); box-shadow: 0 0 14px rgba(255,122,47,.45); }
+
+  /* NUDGED RIGHT, so the store does not clip the writing: it starts 16.5% in at 90% size (as for WastelandMaps), and the picture is a little smaller and further right so the roller stays clear of the headline */
+  .col { left: 330px; transform: scale(.9); }
+  .wide .col { top: 88px; }
+  .tall .col { top: 222px; }
+  .wide .art { left: 1000px; top: 180px; width: 1000px; height: 750px; }
+  .tall .art { left: 1000px; top: 220px; width: 1000px; height: 750px; }
 </style>
 </head>
 <body>
