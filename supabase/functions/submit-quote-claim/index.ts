@@ -29,6 +29,7 @@ import { scrubAll } from '../_shared/contactScrub.ts'
 import { sha256Hex } from '../_shared/hash.ts'
 import bcrypt from 'https://esm.sh/bcryptjs@2.4.3'
 import { cleanConversation, conversationRejected, conversationNote } from '../_shared/conversationLog.ts'
+import { oversized, looksReal } from '../_shared/jobCheck.ts'
 import { painterBreakdown } from '../_shared/priceBreakdown.ts'
 import { cleanScope } from '../_shared/scopeSummary.ts'
 import { ADMIN_EMAIL } from '../_shared/adminLink.ts'
@@ -122,7 +123,8 @@ serve(async (req: Request) => {
     } = body
 
     const conversation = cleanConversation(body.conversation)
-    if (conversationRejected(conversation)) {
+    // every job comes out of the estimator chat: no conversation, or sizes no job has, means it didn't
+    if (conversation.length === 0 || oversized(qa) || conversationRejected(conversation)) {
       return new Response(
         JSON.stringify({ error: "Hmm… we can't send this one to painters. Please start over and tell us about your painting project.", code: 'conversation_rejected' }),
         { status: 422, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
@@ -177,6 +179,23 @@ serve(async (req: Request) => {
       return new Response(
         JSON.stringify({ error: 'We couldn\'t verify that price. Please refresh your results and try again.', code: 'price_invalid' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      )
+    }
+
+    // Each claim emails painters, so one address can only send so many (several phases and retries fit well inside this)
+    const ip = req.headers.get('cf-connecting-ip') ?? req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? 'unknown'
+    const { data: allowed, error: limitError } = await supabase.rpc('check_chat_rate_limit', { p_client_key: `claim:${ip}`, p_window_seconds: 600, p_max_requests: 15 })
+    if (!limitError && allowed === false) {
+      return new Response(
+        JSON.stringify({ error: 'Too many requests just now. Please wait a few minutes and try again.', code: 'rate_limited' }),
+        { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      )
+    }
+
+    if (!(await looksReal(conversation, qa, guaranteedPrice))) {
+      return new Response(
+        JSON.stringify({ error: "Hmm… we can't send this one to painters. Please start over and tell us about your painting project.", code: 'conversation_rejected' }),
+        { status: 422, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       )
     }
 

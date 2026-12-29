@@ -22,6 +22,8 @@ import { usableMismatches, questionFor, readCheckAnswer } from '../src/lib/chatE
 import { setReviewerForTests } from '../src/lib/chatEstimator/conversationReview.ts';
 import { pickNextTopic } from '../src/lib/chatEstimator/topics.ts';
 import { findTopic } from '../src/lib/chatEstimator/topics.ts';
+import { buildResponseSummary } from '../src/lib/chatEstimator/responseSummary.ts';
+import { oversized } from '../supabase/functions/_shared/jobCheck.ts';
 import { parseArea, parseCount, parseDimensionPair, parseFenceAnswer, parseLinearFeet } from '../src/lib/chatEstimator/details.ts';
 import { botRepeats, collectFriction, detectFriction } from '../src/lib/chatEstimator/selfCheck.ts';
 import { buildReport, scrub, setSelfReviewEnabled } from '../src/lib/chatEstimator/selfReview.ts';
@@ -1570,6 +1572,12 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
   const over = await run(ready);
   check('mismatches: nine means no price and a fresh start', !over.finalEstimate && !over.pendingChecks && !over.ctx.squareFeet && /start over/.test(last(over)), last(over));
   setReviewerForTests(offline);
+  // the server's copy of the size limits reads the same job summary painters get
+  const summary = (odd: Partial<EstimatorContext>) => buildResponseSummary({ ...base, surfacesAddressed: true, ...odd });
+  for (const odd of [{ squareFeet: 900000 }, { bedroomCount: 300 }, { bathroomCount: 300 }, { doorCount: 900, interiorDoors: 'all' }]) {
+    check(`server limits: ${JSON.stringify(odd)} is refused at the claim`, !!oversized(summary(odd)), JSON.stringify(summary(odd)));
+  }
+  check('server limits: an ordinary job passes', !oversized(summary({})));
 }
 
 setLLMReaderForTests(undefined);
