@@ -13,6 +13,7 @@
 // bot (cost, how-it-works, real-person, booking, etc.).
 // ============================================================================
 
+import { bathroomLabel } from './extractors';
 import type { EstimatorContext } from '../types';
 import { conflictQuestion } from './conflicts';
 import { isIsolatedDetailJob } from './details';
@@ -481,7 +482,8 @@ export const TOPICS: Topic[] = [
         ? 'a living room, kitchen and hallway'
         : 'a living room, dining area, kitchen, hallway and laundry room';
       const beds = c.bedroomCount ? `${c.bedroomCount} bedroom${c.bedroomCount === 1 ? '' : 's'}` : '';
-      const baths = c.bathroomCount ? `${c.bathroomCount} bathroom${c.bathroomCount === 1 ? '' : 's'}` : '';
+      const bathLabel = c.bathroomCount ? bathroomLabel(c.bathroomCount, c.bathroomsSaid) : '';
+      const baths = !bathLabel ? '' : bathLabel === '½' ? 'half bath' : `${bathLabel} bathroom${bathLabel === '1' ? '' : 's'}`;
       const given = [beds, baths].filter(Boolean).join(' and ');
       const rooms = given ? `your ${given}, plus ${common}` : common;
       return `For ${sqft.toLocaleString()} sq ft, I'm assuming ${rooms} — sound right, or is something different (missing, or not actually part of this)?`;

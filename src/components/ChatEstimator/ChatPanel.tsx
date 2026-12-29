@@ -1,9 +1,11 @@
+import ComputingNumbers from './ComputingNumbers';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   makeInitialState,
   makeWorkWithAgainState,
   handleUserMessage,
+  setPricingListener,
   applyUploadedPhoto,
   applyUploadedPhotos,
   applyPhotoAssessment,
@@ -51,6 +53,12 @@ const ChatPanel = () => {
   const [state, setState] = useState<ChatState>(loadInitialState);
   const [input, setInput] = useState('');
   const [thinking, setThinking] = useState(false);
+  // the price is being worked out (conversation review and details check)
+  const [computing, setComputing] = useState(false);
+  useEffect(() => {
+    setPricingListener(() => setComputing(true));
+    return () => setPricingListener(null);
+  }, []);
   // what was just sent, shown in the conversation right away while the reply is on its way
   const [pendingText, setPendingText] = useState('');
   const [readAloud, setReadAloud] = useState(() => {
@@ -450,6 +458,7 @@ const ChatPanel = () => {
       return result.state;
     } finally {
       setThinking(false);
+      setComputing(false);
       setPendingText('');
     }
   }
@@ -910,7 +919,7 @@ const ChatPanel = () => {
           )}
           {thinking && !waiting && (
             <div className="chat-bubble chat-bubble-bot">
-              <div className="chat-bubble-text chat-loading">…</div>
+              <div className="chat-bubble-text chat-loading">{computing ? <ComputingNumbers /> : '…'}</div>
             </div>
           )}
           {/* One open window: your answer is typed right here, under the question, with Send at the end of what you type. */}

@@ -63,12 +63,58 @@ export function extractBedroomCount(text: string): number | null {
   return parseIntLoose(m[1]);
 }
 
+const COUNT = '(?:[1-9]|one|two|three|four|five|six)';
+
+/** A half bath said on top of a count ("1 and a half", "one in a half", "1 1/2", "1½", "one full and one half"), rewritten as "1.5". */
+function joinHalfBaths(text: string): string {
+  const num = (s: string) => parseIntLoose(s) ?? 1;
+  return text
+    .replace(/\b(?:a|one)\s+bath(?:room)?\s+and\s+a\s+half\b/gi, '1.5 bath')
+    // "one full and one half", "2 full baths 1 half bath": two or more half baths are each a room of their own
+    .replace(new RegExp(`\\b(${COUNT})\\s*full\\s*(?:bath(?:room)?s?\\s*)?(?:,\\s*|and\\s+|plus\\s+|&\\s*)?(${COUNT}|an?)\\s+half(?:[\\s-]*bath(?:room)?s?)?\\b`, 'gi'), (all, full: string, half: string) =>
+      `${num(half) > 1 ? num(full) + num(half) : `${num(full)}.5`}${/bath(?:room)?s?$/i.test(all) ? ' bath' : ''}`)
+    .replace(new RegExp(`\\b(${COUNT})(?:\\s*(?:and|in|&)\\s*(?:(?:a|an|one)\\s+)?(?:half\\b|1/2|½)|\\s*(?:1/2|½)|\\s+point\\s+five\\b)`, 'gi'), (_all, n: string) => `${num(n)}.5`);
+}
+
+/** The reply to "how many bathrooms?" when it is just the number: "2", "1 and a half", "there's two and a half", "just a half bath". */
+export function readBathroomAnswer(text: string): number | null {
+  const said = bathAnswer(text);
+  return said === null ? null : Math.ceil(said);
+}
+
+function bathAnswer(text: string): number | null {
+  const t = joinHalfBaths(text.toLowerCase())
+    .replace(/\b(?:um+|uh+|ok(?:ay)?|so|well|yes|yeah|just|only|about|we have|we've got|i have|there(?:'s| is| are)|it(?:'s| is| has)|that'?s|i think|probably|in total|total|of them|full|bath(?:room)?s?)\b/g, ' ')
+    .replace(/[,!?]|\.(?!\d)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (/^(?:(?:a|one|1) )?half$/.test(t)) return 0.5;
+  const m = new RegExp(`^(${COUNT}(?:\\.5)?)$`).exec(t);
+  if (!m) return null;
+  return parseIntLoose(m[1]) ?? parseFloat(m[1]);
+}
+
 /** "2 bed 1 bath", "a 2 bedroom, 2.5 bath house" — a half bath counts as a whole bathroom to paint, not half of one. */
 export function extractBathroomCount(text: string): number | null {
-  const m = text.match(/(\d+(?:\.5)?|one|two|three|four|five|six)\s*(?:-|\s)?\s*(?:full\s+)?(?:bath(?:room)?s?|ba)\b/i);
+  const said = bathSentence(text);
+  return said === null ? null : Math.ceil(said);
+}
+
+function bathSentence(text: string): number | null {
+  const m = joinHalfBaths(text).match(/(\d+(?:\.5)?|one|two|three|four|five|six)\s*(?:-|\s)?\s*(?:full\s+)?(?:bath(?:room)?s?|ba)\b/i);
   if (!m) return null;
-  const n = parseIntLoose(m[1]) ?? (m[1].includes('.5') ? Math.ceil(parseFloat(m[1])) : null);
-  return n;
+  return parseIntLoose(m[1]) ?? (m[1].includes('.5') ? parseFloat(m[1]) : null);
+}
+
+/** The customer's own figure when it has a half in it (1.5 for "one and a half"), else null. `asked`: the reply to "how many bathrooms?". */
+export function halfBathsSaid(text: string, asked = false): number | null {
+  const said = (asked ? bathAnswer(text) : null) ?? bathSentence(text);
+  return said !== null && said % 1 !== 0 ? said : null;
+}
+
+/** How a bathroom count is read back: "1½" when that is what was said, though it is priced as 2 rooms. */
+export function bathroomLabel(count: number, said?: number | null): string {
+  return said && Math.ceil(said) === count ? `${Math.floor(said) || ''}½` : String(count);
 }
 
 const STORY_WORDS: Record<string, number> = { single: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
@@ -128,7 +174,10 @@ export function extractProjectCondition(
  * room" instead of "the whole place."  Named/qualified mentions like "master
  * bath" or "the bathroom" are untouched since they have no leading count.
  */
-function stripQuantifiedBedBath(text: string): string {
+function stripQuantifiedBedBath(original: string): string {
+  // "one and a half bath" is one count: it is stripped whole, never read as naming the half bath as a room
+  const joined = joinHalfBaths(original);
+  const text = /\d\.5[\s-]*(?:full\s+)?(?:bath|ba\b)/i.test(joined) ? joined : original;
   const NUM = '(?:\\d+(?:\\.\\d)?|one|two|three|four|five|six|seven|eight|nine|ten)';
   const BED = '(?:bed(?:room)?s?|br|bd)';
   const BATH = '(?:bath(?:room)?s?|ba)';
@@ -1307,10 +1356,12 @@ export function extractAll(text: string, prev: EstimatorContext, lastBotTopicId:
     acks.push(`${beds}-bedroom`);
   }
 
-  const baths = extractBathroomCount(text);
+  const baths = (lastBotTopicId === 'bathroom_count' ? readBathroomAnswer(text) : null) ?? extractBathroomCount(text);
   if (baths && !prev.bathroomCount) {
     patch.bathroomCount = baths;
-    acks.push(`${baths}-bath`);
+    const said = halfBathsSaid(text, lastBotTopicId === 'bathroom_count');
+    if (said) patch.bathroomsSaid = said;
+    acks.push(`${bathroomLabel(baths, said)}-bath`);
   }
 
   const stories = extractStories(text);

@@ -16,6 +16,11 @@ import { isBargeIn, stripEcho } from '../src/lib/bargeIn.ts';
 import { promptParts } from '../src/lib/promptParts.ts';
 import { noteFor } from '../src/lib/chatEstimator/promptNotes.ts';
 import { spokenDigitsToNumbers } from '../src/lib/chatEstimator/spokenDigits.ts';
+import { extractAll } from '../src/lib/chatEstimator/extractors.ts';
+import { makeInitialContext } from '../src/lib/chatEstimator/defaultContext.ts';
+import { usableMismatches, questionFor, readCheckAnswer } from '../src/lib/chatEstimator/detailsCheck.ts';
+import { setReviewerForTests } from '../src/lib/chatEstimator/conversationReview.ts';
+import { pickNextTopic } from '../src/lib/chatEstimator/topics.ts';
 import { findTopic } from '../src/lib/chatEstimator/topics.ts';
 import { parseArea, parseCount, parseDimensionPair, parseFenceAnswer, parseLinearFeet } from '../src/lib/chatEstimator/details.ts';
 import { botRepeats, collectFriction, detectFriction } from '../src/lib/chatEstimator/selfCheck.ts';
@@ -1455,6 +1460,83 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
   check('apartment: the price matches published figures (about $4.70 per sq ft before the local adjustment: roughly $6,500 to $10,500 here)', !!est && est.total > 6500 && est.total < 10500, String(Math.round(est?.total ?? 0)));
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+// "1 and a half" bathrooms: a half bath is one more room to paint
+// ---------------------------------------------------------------------------------------------------------------------------------
+{
+  const asked = (s: string) => extractAll(s, makeInitialContext(), 'bathroom_count').patch.bathroomCount;
+  for (const [said, rooms] of [['1 and a half', 2], ['one and a half', 2], ['1 in a half', 2], ['1 1/2', 2], ['1.5', 2], ['there are two and a half', 3], ['2', 2], ['just a half bath', 1], ['1 full 1 half', 2]] as const) {
+    check(`bathrooms: "${said}" to "how many bathrooms?" is ${rooms}`, asked(said) === rooms, String(asked(said)));
+  }
+  const echo = extractAll('1 and a half', makeInitialContext(), 'bathroom_count');
+  check('bathrooms: read back as "1½-bath", not "2-bath"', echo.acknowledgements.includes('1½-bath') && echo.patch.bathroomsSaid === 1.5, JSON.stringify(echo));
+  const viaAI = await play(['3 bedroom house, one and a half baths'], [{ patch: { bedroomCount: 3, bathroomCount: 2, projectType: 'interior', interiorScope: 'whole_house' }, intents: ['provide_info'], acknowledgements: ['2 bathrooms'] }]);
+  const chips = viaAI.state.history.find((m) => m.role === 'user')?.ackChips ?? [];
+  check('bathrooms: the AI reader\'s "2 bathrooms" is read back as "1½-bath" too', chips.includes('1½-bath') && !chips.includes('2 bathrooms'), JSON.stringify(chips));
+  const first = extractAll('3 bedroom house, one and a half baths', makeInitialContext()).patch;
+  check('bathrooms: "one and a half baths" up front is the whole house, not two named rooms', first.bathroomCount === 2 && first.interiorScope === 'whole_house' && !first.selectedRooms, JSON.stringify(first));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The details check before the price: only what doesn't match is asked, and the answer is what gets priced
+// ---------------------------------------------------------------------------------------------------------------------------------
+{
+  const base = { ...makeInitialContext(), projectType: 'interior' as const, interiorScope: 'whole_house' as const, bedroomCount: 3, bathroomCount: 3, squareFeet: 1800, zipCode: '91941' };
+  check('details check: a value that changes nothing is not asked', usableMismatches(base, [{ field: 'bathrooms', value: '2.5' }, { field: 'squareFeet', value: '1800' }, { field: 'nonsense', value: '4' }]).length === 0);
+  check('details check: the question names both figures', questionFor(base, { field: 'bathrooms', value: '1.5' }) === 'Did you mean 1½ bathrooms? I have 3 written down.', questionFor(base, { field: 'bathrooms', value: '1.5' }));
+  const ans = (field: string, value: string, said: string) => JSON.stringify(readCheckAnswer({ field, value }, said));
+  check('details check: answers are read (yes, no, or the right figure)', ans('squareFeet', '1600', 'yes') === '{"value":"1600"}' && ans('squareFeet', '1600', 'no') === '"keep"' && ans('squareFeet', '1600', "no, it's 1,700") === '{"value":"1700"}' && ans('bathrooms', '2', 'one and a half') === '{"value":"1.5"}' && ans('ceilings', 'no', 'no, leave them out') === '{"value":"no"}' && ans('squareFeet', '1600', 'hmm') === 'null');
+
+  let checks = 0;
+  setReviewerForTests(async (_messages, toCheck) => {
+    if (toCheck) checks++;
+    return { ok: true, mismatches: toCheck ? [{ field: 'squareFeet', value: '2400' }, { field: 'ceilings', value: 'no' }] : [] };
+  });
+  let st: ChatState = { ...makeInitialState(), ctx: { ...base, interiorWalls: 'yes', interiorCeilings: 'yes' }, wrapupAsked: true, photosAsked: true };
+  st = (await play(['run it'], [], st)).state;
+  const first = st.history[st.history.length - 1].text;
+  check('details check: a mismatch is asked about instead of pricing', !st.finalEstimate && /check a few things\. Did you mean 2,400 square feet\? I have 1,800/.test(first), first);
+  st = (await play(['yes'], [], st)).state;
+  check('details check: then the next one', !st.finalEstimate && /Should the ceilings be left out\?/.test(st.history[st.history.length - 1].text), st.history[st.history.length - 1].text);
+  st = (await play(['yes'], [], st)).state;
+  check('details check: the answers are priced, and it is not checked twice', !!st.finalEstimate && st.ctx.squareFeet === 2400 && st.ctx.interiorCeilings === 'no' && checks === 1, JSON.stringify([!!st.finalEstimate, st.ctx.squareFeet, st.ctx.interiorCeilings, checks, st.history.slice(-2).map((m) => m.text)]));
+  // something that needs its own questions: they are asked, then the price
+  setReviewerForTests(async (_messages, toCheck) => ({ ok: true, mismatches: toCheck ? [{ field: 'addedWork', value: 'the back fence' }] : [] }));
+  let more: ChatState = { ...makeInitialState(), ctx: { ...base }, wrapupAsked: true, photosAsked: true };
+  more = (await play(['run it'], [], more)).state;
+  check('details check: work that was left off is asked about', /You mentioned "the back fence"/.test(more.history[more.history.length - 1].text), more.history[more.history.length - 1].text);
+  more = (await play(['yes'], [], more)).state;
+  const opened = more.history[more.history.length - 1].text;
+  check('details check: saying yes starts that line of questioning, not the price', !more.finalEstimate && more.ctx.fence === 'yes' && /fence/i.test(opened), opened);
+  const asked: string[] = [];
+  for (let i = 0; i < 12 && !more.finalEstimate; i++) {
+    asked.push(more.lastBotTopic?.id ?? '?');
+    const q = more.history[more.history.length - 1].text;
+    more = (await play([/both sides/i.test(q) ? 'both sides' : /feet|long/i.test(q) ? '120 feet' : /tall|high/i.test(q) ? '6 feet' : /shape|holding up/i.test(q) ? 'pretty good' : /gates/i.test(q) ? 'no gates' : 'wood, painted before'], [], more)).state;
+  }
+  check('details check: only the fence is asked about, then the price', !!more.finalEstimate && asked.every((id) => /fence/i.test(id)), JSON.stringify([asked, more.history.slice(-3).map((m) => m.text)]));
+  // closets have questions of their own; work with no questions is said to be outside the price
+  setReviewerForTests(async (_messages, toCheck) => ({ ok: true, mismatches: toCheck ? [{ field: 'closets', value: 'yes' }] : [] }));
+  let closet = (await play(['run it'], [], { ...makeInitialState(), ctx: { ...base, surfacesAddressed: true }, wrapupAsked: true, photosAsked: true })).state;
+  closet = (await play(['yes'], [], closet)).state;
+  check('details check: adding closets asks how many before the price', !closet.finalEstimate && closet.lastBotTopic?.id === 'closet_count', closet.history[closet.history.length - 1].text);
+  setReviewerForTests(async (_messages, toCheck) => ({ ok: true, mismatches: toCheck ? [{ field: 'addedWork', value: 'the flagpole' }] : [] }));
+  let noted = (await play(['run it'], [], { ...makeInitialState(), ctx: { ...base }, wrapupAsked: true, photosAsked: true })).state;
+  noted = (await play(['yes'], [], noted)).state;
+  check('details check: work that cannot be priced is said to be left out', !!noted.finalEstimate && noted.history.some((m) => /isn't in this price/.test(m.text)) && /flagpole/.test(noted.ctx.additionalDetails), noted.history.slice(-3).map((m) => m.text).join(' | '));
+  // two unreadable replies: the check is dropped for good, not started over
+  setReviewerForTests(async (_messages, toCheck) => ({ ok: true, mismatches: toCheck ? [{ field: 'squareFeet', value: '2400' }] : [] }));
+  // as in a real chat, every question has already been asked by now
+  const askedAll: string[] = [];
+  for (let t = pickNextTopic(base, askedAll); t; t = pickNextTopic(base, askedAll)) askedAll.push(t.id);
+  let lost: ChatState = { ...makeInitialState(), ctx: { ...base }, askedIds: askedAll, retriedIds: askedAll, wrapupAsked: true, photosAsked: true };
+  for (const said of ['run it', 'hmm', 'purple monkeys']) lost = (await play([said], [], lost)).state;
+  const times = lost.history.filter((m) => /Did you mean 2,400/.test(m.text)).length;
+  check('details check: asked, repeated once, and never started over', times === 2 && !lost.pendingChecks && !!lost.finalEstimate, JSON.stringify([times, lost.history.slice(-3).map((m) => m.text)]));
+  check('details check: it says what it kept', lost.history.some((m) => m.text === "I've kept 1,800 square feet."), JSON.stringify(lost.history.slice(-3).map((m) => m.text)));
+  setReviewerForTests(undefined);
+}
+
 setLLMReaderForTests(undefined);
-console.log(failures ? `\n${failures} FAILED` : '\nall conversation checks passed');
+console.log(failures ?`\n${failures} FAILED` : '\nall conversation checks passed');
 process.exit(failures ? 1 : 0);

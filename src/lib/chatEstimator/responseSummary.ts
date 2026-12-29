@@ -8,6 +8,7 @@
 // accepting; the customer's identity stays masked until they confirm.
 // ============================================================================
 
+import { bathroomLabel } from './extractors';
 import { itemSummaryLines } from './itemInterviews';
 import type { EstimatorContext } from '../types';
 import { makeInitialContext } from './defaultContext';
@@ -190,6 +191,9 @@ export function buildResponseSummary(ctx: EstimatorContext, evidence?: ScopeEvid
       value = value.split(';').map((part) => part.trim()).filter((part) => part && !/^room [\dx.]+ ?(?:sq ?ft)?$/i.test(part)).map((part) => part.replace(/^customer note:\s*/i, '')).join('; ');
       if (isNegative(value)) continue;
     }
+    // "1½" as the customer said it, with the number of rooms it was priced as
+    if (key === 'bathroomsSaid') continue;
+    if (key === 'bathroomCount' && ctx.bathroomsSaid && Math.ceil(ctx.bathroomsSaid) === value) value = `${bathroomLabel(value as number, ctx.bathroomsSaid)} (priced as ${value} room${value === 1 ? '' : 's'})`;
     const answer = (typeof value === 'string' && VALUE_LABELS[key]?.[value]) || formatValue(value);
     if (answer === null) continue;
     out.push({ question: LABEL_OVERRIDES[key] ?? titleCase(key), answer });

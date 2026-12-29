@@ -7,8 +7,12 @@
 // priced; this adds the AI's reading of the whole thing, to catch conversations that make no sense or have nothing to do with
 // painting. If this can't be reached the browser's own checks still apply.
 //
-// POST { messages: string[] }  // the customer's replies, in order
-//   -> { ok: true } | { ok: false, reason: 'abusive' | 'dismissive' | 'nonsense' | 'no_project' }
+// It also compares what was recorded from the chat (bathrooms, square feet, what is left out...) with what the customer actually said, so
+// the chat can ask about just those before pricing. It only reports them: the browser asks, and applies the customer's answer.
+//
+// POST { messages: string[],                     // the customer's replies, in order
+//        transcript?: {role, text}[], recorded?: Record<string, string> }   // both, to check the details
+//   -> { ok: true, mismatches: {field, value}[] } | { ok: false, reason: 'abusive' | 'dismissive' | 'nonsense' | 'no_project' }
 //
 // Deploy:
 //   supabase functions deploy review-conversation --no-verify-jwt
@@ -22,7 +26,7 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 
-const MODEL = 'claude-haiku-4-5-20251001'
+const MODEL = 'claude-haiku-5-5'
 const RATE_LIMIT_WINDOW_SECONDS = 600
 const RATE_LIMIT_MAX_REQUESTS = 20
 
@@ -40,6 +44,22 @@ A normal customer can be terse, vague, unsure, mildly frustrated ("ugh, fine") o
 
 Always answer by calling the verdict tool.`
 
+const CHECK_PROMPT = `
+
+You are also given the full chat and what was recorded from it for pricing. In "mismatches", list each recorded item that clearly contradicts what the customer said. Give the field and the value the customer meant.
+
+Only list a mismatch when the customer's own words plainly show it. When in doubt, leave it out: an empty list is the normal answer.
+- A later statement replaces an earlier one. A yes or no from the customer answers the assistant's question just before it.
+- An item the customer never mentioned or was never asked about is not a mismatch: it is a normal default.
+- A half bath counts as one more bathroom to price, so "one and a half" recorded as 1½ or 2 is correct.
+- A rough size ("about 1,800") recorded as that number is correct.
+- Values: a number for counts and square feet, 5 digits for zip, one of standard, nine_foot, ten_plus, twelve_plus, vaulted_mixed for ceilingHeight, and yes or no (is it part of the job) for surfaces and rooms.
+- Work the customer asked to have painted that appears nowhere in the record (a fence, a deck, furniture, a fireplace...): field "addedWork", value their own short name for it, such as "the back fence". Not work they only mentioned, ruled out or declined.
+- List at most 3, the ones that change the price most.`
+
+const FIELDS = ['addedWork', 'bathrooms', 'bedrooms', 'squareFeet', 'stories', 'doorCount', 'windowCount', 'zip', 'ceilingHeight', 'walls', 'ceilings', 'trim', 'doors', 'cabinets', 'closets',
+  'room_living_room', 'room_kitchen', 'room_dining_room', 'room_hallway', 'room_laundry', 'room_office', 'room_bonus_room']
+
 const VERDICT_TOOL = {
   name: 'verdict',
   description: 'Whether this conversation is a genuine painting request.',
@@ -48,6 +68,10 @@ const VERDICT_TOOL = {
     properties: {
       ok: { type: 'boolean' },
       reason: { type: 'string', enum: ['abusive', 'dismissive', 'nonsense', 'no_project', 'none'] },
+      mismatches: {
+        type: 'array',
+        items: { type: 'object', properties: { field: { type: 'string', enum: FIELDS }, value: { type: 'string' } }, required: ['field', 'value'] },
+      },
     },
     required: ['ok', 'reason'],
   },
@@ -79,10 +103,19 @@ serve(async (req: Request) => {
       if (!error && allowed === false) return json({ error: 'Rate limit exceeded' }, 429)
     }
 
-    const { messages } = await req.json() as { messages?: unknown }
+    const { messages, transcript, recorded } = await req.json() as { messages?: unknown; transcript?: unknown; recorded?: unknown }
     if (!Array.isArray(messages) || messages.length === 0) return json({ error: 'Missing messages' }, 400)
     const replies = messages.filter((m): m is string => typeof m === 'string').slice(-40).map((m) => m.slice(0, 400))
     if (replies.length === 0) return json({ error: 'Missing messages' }, 400)
+
+    // capped, so one request can't run up the bill
+    const chat = (Array.isArray(transcript) ? transcript : [])
+      .filter((m): m is { role: string; text: string } => !!m && typeof m.text === 'string')
+      .slice(-60)
+      .map((m) => `${m.role === 'user' ? 'Customer' : 'Assistant'}: ${m.text.slice(0, 400)}`)
+    const checking = chat.length > 0 && !!recorded && typeof recorded === 'object'
+    const content = `Customer replies, in order:\n${replies.map((m, i) => `${i + 1}. ${m}`).join('\n')}` +
+      (checking ? `\n\nFull chat:\n${chat.join('\n')}\n\nRecorded for pricing:\n${JSON.stringify(recorded).slice(0, 2000)}` : '')
 
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 8000)
@@ -93,12 +126,14 @@ serve(async (req: Request) => {
         headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
         body: JSON.stringify({
           model: MODEL,
-          max_tokens: 200,
-          temperature: 0,
-          system: SYSTEM_PROMPT,
-          messages: [{ role: 'user', content: `Customer replies, in order:\n${replies.map((m, i) => `${i + 1}. ${m}`).join('\n')}` }],
+          // (thinking counts toward max_tokens; this model takes no temperature)
+          max_tokens: 2000,
+          output_config: { effort: 'low' },
+          system: checking ? SYSTEM_PROMPT + CHECK_PROMPT : SYSTEM_PROMPT,
+          messages: [{ role: 'user', content }],
           tools: [VERDICT_TOOL],
-          tool_choice: { type: 'tool', name: 'verdict' },
+          // comparing details is worth a moment's thought, which a forced tool call would skip
+          tool_choice: checking ? { type: 'auto' } : { type: 'tool', name: 'verdict' },
         }),
         signal: controller.signal,
       })
@@ -111,9 +146,9 @@ serve(async (req: Request) => {
     }
     const data = await res.json()
     const tool = data.content?.find((b: { type: string }) => b.type === 'tool_use')
-    const verdict = tool?.input as { ok?: boolean; reason?: string } | undefined
+    const verdict = tool?.input as { ok?: boolean; reason?: string; mismatches?: unknown } | undefined
     if (!verdict || typeof verdict.ok !== 'boolean') return json({ error: 'No verdict' }, 502)
-    return json(verdict.ok ? { ok: true } : { ok: false, reason: verdict.reason && verdict.reason !== 'none' ? verdict.reason : 'nonsense' })
+    return json(verdict.ok ? { ok: true, mismatches: checking && Array.isArray(verdict.mismatches) ? verdict.mismatches.slice(0, 3) : [] } : { ok: false, reason: verdict.reason && verdict.reason !== 'none' ? verdict.reason : 'nonsense' })
   } catch (error) {
     console.error('review-conversation failed:', error)
     return json({ error: 'Review failed' }, 500)

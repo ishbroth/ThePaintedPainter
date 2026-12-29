@@ -258,6 +258,8 @@ export interface EstimatorContext {
   hasStainedWood: string; // yes, no
   bedroomCount: number | null;
   bathroomCount: number | null;
+  // The customer's own figure when it had a half in it (1.5): only for reading it back. bathroomCount is the rooms priced.
+  bathroomsSaid?: number | null;
   // Whether the "I'm assuming [these rooms]" question has been asked for a whole-house job, so it's only asked once.
   roomAssumptionAddressed: boolean;
   // Rooms a square-footage-sized template wouldn't normally include (office, bonus/family room) that the customer

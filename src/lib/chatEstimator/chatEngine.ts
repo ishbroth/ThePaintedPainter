@@ -20,7 +20,7 @@
 import type { EstimatorContext, EstimateBreakdown, EstimateLineItem, UserResponseStyle } from '../types';
 import { calculateEstimate } from '../estimateEngine';
 import { supabase } from '../supabase';
-import { extractAll, extractExteriorFeatures, extractCeilingHeight, extractPhotoTriggers, extractTimeline, extractPropertyType, extractAccessSignals, extractZip, extractSquareFeet, extractBedroomCount, extractBathroomCount, extractStories } from './extractors';
+import { extractAll, extractExteriorFeatures, extractCeilingHeight, extractPhotoTriggers, extractTimeline, extractPropertyType, extractAccessSignals, extractZip, extractSquareFeet, extractBedroomCount, extractBathroomCount, extractStories, readBathroomAnswer, halfBathsSaid, bathroomLabel } from './extractors';
 import { getStateFromZip } from '../zipCodeData';
 import { hasScopeLimiter } from './scopeWords';
 import { lookupZipCity } from '../zipLookup';
@@ -57,6 +57,8 @@ import { spokenDigitsToNumbers } from './spokenDigits';
 import { readDeckDetails, isDeckTalk } from './deckDetails';
 import { readItemAnswers, itemAnswerKey } from './itemInterviews';
 import { detectFriction, type FrictionEvent } from './selfCheck';
+import { recordedDetails, usableMismatches, questionFor, keptNote, readCheckAnswer, changeFor, type Mismatch } from './detailsCheck';
+import { scrub } from './selfReview';
 import { reportConversation } from './selfReview';
 
 // ===== Message / state =====
@@ -112,6 +114,12 @@ export interface ChatState {
   /** Signs the conversation went badly ("I already said that", "that's not what I meant"): kept for the live correction and the review after the quote. */
   friction?: FrictionEvent[];
   finalEstimate: ChatResult | null;
+  /** Mismatch questions still to be answered before the price (detailsCheck.ts); the first one is the question on screen. */
+  pendingChecks?: { items: Mismatch[]; opened: string[]; reasked?: boolean };
+  /** The check turned up work with questions of its own: they are being asked, and the price follows the last one. */
+  checkFollowUp?: boolean;
+  /** The recorded details as last checked: the check runs again only if they change. */
+  checkedDetails?: string;
   /** State from immediately before the last processed message, restorable
    * via "back up". Single-level undo only (no redo/multi-step). */
   undoSnapshot: ChatSnapshot | null;
@@ -421,13 +429,23 @@ async function understand(
   if (llm) {
     // Anything the reader concluded that the customer didn't say (inside/outside from a bare "house with trim") is dropped.
     const patch = sanitizeLlmPatch(trimmed, state.ctx, state.lastBotTopic?.id ?? null, llm.patch);
+    // a bare count to "how many bathrooms?" ("1 and a half") is read the same way whether or not the AI reader caught it
+    const baths = state.lastBotTopic?.id === 'bathroom_count' ? readBathroomAnswer(trimmed) : null;
+    if (baths) patch.bathroomCount = baths;
+    let acknowledgements = llm.acknowledgements;
+    if (patch.bathroomCount !== undefined && patch.bathroomCount !== null) {
+      // "1 and a half" is priced as 2 rooms but read back the way the customer said it (the AI reader only has the rounded number)
+      const said = halfBathsSaid(trimmed, state.lastBotTopic?.id === 'bathroom_count');
+      patch.bathroomsSaid = said;
+      if (said) acknowledgements = [...acknowledgements.filter((a) => !/\bbath/i.test(a)), `${bathroomLabel(patch.bathroomCount, said)}-bath`];
+    }
     // "Doesn't matter, just want it done" has been tagged as a deflection or plain info: our own check says what it is.
     const dismissive = classifyIntent(trimmed).intents.includes('dismissive');
     const intents: Intent[] = dismissive ? ['dismissive', ...llm.intents.filter((i) => i !== 'deflection' && i !== 'off_topic' && i !== 'provide_info' && i !== 'dismissive')] : llm.intents;
     return {
       intent: { intents, normalized: trimmed.toLowerCase(), isQuestion: trimmed.trim().endsWith('?') },
       patch,
-      acknowledgements: llm.acknowledgements,
+      acknowledgements,
     };
   }
   const intent = classifyIntent(trimmed);
@@ -461,6 +479,24 @@ function snapshotOf(state: ChatState): ChatSnapshot {
 export async function handleUserMessage(state: ChatState, userText: string, customerId?: string): Promise<TurnResult> {
   const trimmed = userText.trim();
   if (!trimmed) return { state, done: null };
+
+  // the reply to a "did you mean...?" asked just before the price
+  if (state.pendingChecks) {
+    const dropped = state.pendingChecks.items;
+    const answered = await answerCheck(state, trimmed, customerId);
+    if (answered) return answered;
+    // something else was said: hear it as an ordinary message, don't start the check over, and say what the price is going on
+    const heard = await handleUserMessage({ ...state, pendingChecks: undefined, checkFollowUp: true }, trimmed, customerId);
+    // (not for anything that message itself changed)
+    const before = recordedDetails(state.ctx);
+    const after = recordedDetails(heard.state.ctx);
+    const note = dropped.filter((m) => before[m.field] === after[m.field]).map((m) => keptNote(heard.state.ctx, m)).filter(Boolean).join(' ');
+    if (!note) return heard;
+    const history = heard.state.history.slice();
+    const at = history.map((m) => m.role).lastIndexOf('user');
+    history.splice(at + 1, 0, botMessage(note));
+    return { ...heard, state: { ...heard.state, history } };
+  }
 
   // Taking something back: "I changed my mind, no common areas" takes that off the list; a bare "never mind" / "wait no" backs up a step
   const retraction = readRetraction(trimmed);
@@ -1451,9 +1487,11 @@ async function processMessage(state: ChatState, trimmed: string, customerId?: st
       acknowledgements.push(`updated the bedrooms to ${bedFix}`);
     }
     const bathFix = extractBathroomCount(trimmed);
-    if (bathFix && bathFix !== state.ctx.bathroomCount) {
+    const bathSaid = halfBathsSaid(trimmed);
+    if (bathFix && (bathFix !== state.ctx.bathroomCount || bathSaid !== (state.ctx.bathroomsSaid ?? null))) {
       ctxWithExplicit.bathroomCount = bathFix;
-      acknowledgements.push(`updated the bathrooms to ${bathFix}`);
+      ctxWithExplicit.bathroomsSaid = bathSaid;
+      acknowledgements.push(`updated the bathrooms to ${bathroomLabel(bathFix, bathSaid)}`);
     }
     const storiesFix = extractStories(trimmed);
     if (storiesFix && state.ctx.stories && storiesFix !== state.ctx.stories) {
@@ -1958,7 +1996,7 @@ async function processMessage(state: ChatState, trimmed: string, customerId?: st
       };
       return { state: s, done: null };
     }
-    if (!s.wrapupAsked) return notesStep(s, ctxNext, acknowledgements);
+    if (!s.wrapupAsked && !s.checkFollowUp) return notesStep(s, ctxNext, acknowledgements);
     // The notes were asked; the last step is the photos, then the number.
     if (!s.photosAsked) return photosStep(s, ctxNext, acknowledgements);
     // Everything was asked and there's nothing new: finalize.
@@ -2148,6 +2186,68 @@ function keepAfterReview(state: ChatState, reason: ReviewResult['reason'], setAs
   return { state: { ...state, history: [...history, { role: 'bot', text: keepMessage(reason, aside.size > 0), timestamp: Date.now() }], finalEstimate: null }, done: null };
 }
 
+let pricingListener: (() => void) | null = null;
+
+/** The chat window is told when the price is being worked out, so it can show that (the review and check take a few seconds). */
+export function setPricingListener(listener: (() => void) | null): void {
+  pricingListener = listener;
+}
+
+/** Applies the answer to the mismatch question on screen, then asks the next one or makes the price. Null: not an answer to it. */
+async function answerCheck(state: ChatState, text: string, customerId?: string): Promise<TurnResult | null> {
+  const { items, opened: openedEarlier, reasked } = state.pendingChecks!;
+  const [item, ...rest] = items;
+  const userMsg: ChatMessage = { role: 'user', text, timestamp: Date.now() };
+  const skipAll = /^\s*(?:run it|just (?:run|price) it|give me (?:the|a) price|skip)\b/i.test(text);
+  const answer = skipAll ? 'keep' : readCheckAnswer(item, text);
+  if (answer === null) {
+    if (reasked) return null;
+    const again = `Sorry, I didn't catch that. ${questionFor(state.ctx, item)} You can say yes, no, or tell me the right one.`;
+    return { state: { ...state, pendingChecks: { items, opened: openedEarlier, reasked: true }, history: [...state.history, userMsg, botMessage(again)] }, done: null };
+  }
+  const change = answer === 'keep' ? null : changeFor(state.ctx, item.field, answer.value);
+  const ctx: EstimatorContext = change ? { ...state.ctx, ...change } : state.ctx;
+  if (change?.zipCode) ctx.zipCity = await lookupZipCity(change.zipCode);
+  // only an answer that ADDS work (closets, a fence, a room) can open questions; taking something out or fixing a figure never does
+  const adds = !!change && (item.field === 'addedWork' || answer !== 'keep' && answer.value === 'yes');
+  const wasOpen = adds ? pendingTopicIds(state.ctx) : [];
+  const nowOpened = [...openedEarlier, ...(adds ? pendingTopicIds(ctx).filter((id) => !wasOpen.includes(id)) : [])];
+  const next: ChatState = { ...state, ctx, transcript: `${state.transcript}\n${text}`.trim(), history: [...state.history, userMsg], pendingChecks: undefined };
+  // work that can't be priced from here is never left looking as if it were in the price
+  if (change && item.field === 'addedWork' && Object.keys(change).join() === 'additionalDetails') {
+    next.history = [...next.history, botMessage(`I can't price "${item.value}" automatically, so it isn't in this price. I've noted it for your painter.`)];
+  }
+  const left = skipAll ? [] : usableMismatches(ctx, rest);
+  if (left.length > 0) {
+    return { state: { ...next, pendingChecks: { items: left, opened: nowOpened }, history: [...next.history, botMessage(questionFor(ctx, left[0]))] }, done: null };
+  }
+  // Something that came up needs questions of its own (closets, a fence, cabinets...): run that line of questioning, then price.
+  // Only the questions those answers opened are asked; everything else stays settled.
+  const open = pendingTopicIds(ctx);
+  const opened = open.filter((id) => nowOpened.includes(id));
+  const settled = open.filter((id) => !opened.includes(id));
+  if (opened.length > 0) {
+    const askedIds = [...new Set([...next.askedIds.filter((id) => !opened.includes(id)), ...settled])];
+    const retriedIds = [...new Set([...next.retriedIds.filter((id) => !opened.includes(id)), ...settled])];
+    const topic = pickNextTopic(ctx, askedIds)!;
+    return {
+      state: {
+        ...next, wrapupAsked: false, checkFollowUp: true, askedIds: [...askedIds, topic.id], retriedIds, lastBotTopic: topic,
+        history: [...next.history, botMessage(`Got it. A bit more about that: ${topic.ask(ctx)}`)],
+      },
+      done: null,
+    };
+  }
+  return finalizeTurn({ ...next, checkFollowUp: true }, customerId);
+}
+
+/** Every question still open for these details, in the order they would be asked. */
+function pendingTopicIds(ctx: EstimatorContext): string[] {
+  const ids: string[] = [];
+  for (let topic = pickNextTopic(ctx, ids); topic; topic = pickNextTopic(ctx, ids)) ids.push(topic.id);
+  return ids;
+}
+
 async function finalizeTurn(state: ChatState, customerId?: string): Promise<TurnResult> {
   // Review the whole conversation before any price goes out: profanity, "I don't need anything painted", answers that make no
   // sense, or nothing that adds up to a job all stop here with a "can we try that again?".
@@ -2158,8 +2258,16 @@ async function finalizeTurn(state: ChatState, customerId?: string): Promise<Turn
   const userTurns = allUserTurns;
   let verdict = reviewLocally(userTurns.map((m) => ({ text: m.text, recognized: !!(m.ackChips && m.ackChips.length > 0) })));
   let aiApproved = false;
+  const recorded = recordedDetails(state.ctx);
+  // (checked once: after the mismatch questions and whatever they opened, the price goes out without a second round)
+  const needsCheck = !state.checkFollowUp && state.checkedDetails !== JSON.stringify(recorded);
+  if (state.checkFollowUp) state = { ...state, checkFollowUp: false, wrapupAsked: true, checkedDetails: JSON.stringify(recorded) };
+  let mismatches: Mismatch[] = [];
   if (verdict.ok) {
-    const ai = await reviewWithAI(userTurns.map((m) => m.text));
+    pricingListener?.();
+    const check = needsCheck ? { transcript: state.history.filter((m) => !m.setAside).slice(-60).map((m) => ({ role: m.role, text: scrub(m.text) })), recorded } : undefined;
+    const ai = await reviewWithAI(userTurns.map((m) => m.text), check);
+    mismatches = check && ai?.ok ? usableMismatches(state.ctx, ai.mismatches ?? []) : [];
     if (ai && !ai.ok) verdict = ai;
     aiApproved = !!ai?.ok;
   }
@@ -2169,6 +2277,11 @@ async function finalizeTurn(state: ChatState, customerId?: string): Promise<Turn
   const clearJob = !!((c0.projectType || c0.selectedRooms.length > 0) && (c0.selectedRooms.length > 0 || c0.squareFeet || c0.bedroomCount || c0.furnitureItems.length > 0 || c0.doorCount || c0.interiorScope === 'whole_house' || c0.exteriorBody === 'yes' || c0.fence === 'yes' || c0.deck === 'yes' || c0.cabinets !== 'none' || c0.stairways === 'yes'));
   if (!verdict.ok && clearJob && (verdict.reason === 'dismissive' || verdict.reason === 'nonsense' || verdict.reason === 'no_project')) verdict = { ok: true };
   if (!verdict.ok) return keepAfterReview(state, verdict.reason, []);
+  // something recorded doesn't match what was said: ask about just that, before any price
+  if (mismatches.length > 0) {
+    const ask = `Before I price it, I want to check ${mismatches.length === 1 ? 'one thing' : 'a few things'}. ${questionFor(state.ctx, mismatches[0])}`;
+    return { state: { ...state, lastBotTopic: null, pendingChecks: { items: mismatches, opened: [] }, history: [...state.history, botMessage(ask)] }, done: null };
+  }
 
   const loyaltyDiscountPercent = customerId ? await fetchLoyaltyDiscountPercent(customerId) : 0;
   const result = finalize(state.ctx, state.transcript, loyaltyDiscountPercent);

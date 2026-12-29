@@ -8,12 +8,32 @@
 // ============================================================================
 
 import { supabase } from '../supabase';
+import type { Mismatch } from './detailsCheck';
 
 export type ReviewReason = 'abusive' | 'dismissive' | 'nonsense' | 'no_project';
 
 export interface ReviewResult {
   ok: boolean;
   reason?: ReviewReason;
+  /** Recorded details that don't match what the customer said (only when a check was asked for). */
+  mismatches?: Mismatch[];
+}
+
+/** The whole conversation and what was recorded from it, for the details check. */
+export interface DetailsToCheck {
+  transcript: { role: 'bot' | 'user'; text: string }[];
+  recorded: Record<string, string>;
+}
+
+/** The price never waits longer than this for the review. */
+const REVIEW_TIMEOUT_MS = 10000;
+
+type Reviewer = (messages: string[], check?: DetailsToCheck) => Promise<ReviewResult | null>;
+let testReviewer: Reviewer | undefined;
+
+/** Tests only: a stand-in for the AI review (undefined = the real one). */
+export function setReviewerForTests(reviewer: Reviewer | undefined): void {
+  testReviewer = reviewer;
 }
 
 export interface ReviewedMessage {
@@ -105,13 +125,19 @@ export function hasPaintingScope(lineItems: { description: string }[]): boolean 
 }
 
 /** The AI's read of the whole conversation (catches nonsense and off-topic chatter the word lists can't). Null when it can't be reached. */
-export async function reviewWithAI(messages: string[]): Promise<ReviewResult | null> {
+export async function reviewWithAI(messages: string[], check?: DetailsToCheck): Promise<ReviewResult | null> {
+  if (testReviewer) return testReviewer(messages, check);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const { data, error } = await supabase.functions.invoke('review-conversation', { body: { messages: messages.slice(-40).map((m) => m.slice(0, 400)) } });
+    const call = supabase.functions.invoke('review-conversation', { body: { messages: messages.slice(-40).map((m) => m.slice(0, 400)), ...(check ?? {}) } });
+    const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('review timed out')), REVIEW_TIMEOUT_MS); });
+    const { data, error } = await Promise.race([call, late]);
     if (error || !data || typeof data.ok !== 'boolean') return null;
-    return data.ok ? { ok: true } : { ok: false, reason: (['abusive', 'dismissive', 'nonsense', 'no_project'] as const).includes(data.reason) ? data.reason : 'nonsense' };
+    return data.ok ? { ok: true, mismatches: Array.isArray(data.mismatches) ? data.mismatches : [] } : { ok: false, reason: (['abusive', 'dismissive', 'nonsense', 'no_project'] as const).includes(data.reason) ? data.reason : 'nonsense' };
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
