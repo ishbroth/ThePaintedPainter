@@ -30,6 +30,9 @@ import { fieldsForKey } from '../src/lib/priceEditing.ts';
 import { composerPrompt } from '../src/lib/promptHints.ts';
 
 setSelfReviewEnabled(false); // no network from the checks
+// (without this the price review calls the live function, and uses up its rate limit for this address)
+const offline = async () => null;
+setReviewerForTests(offline);
 
 let failures = 0;
 const check = (name: string, ok: boolean, detail = '') => {
@@ -1534,7 +1537,7 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
   const times = lost.history.filter((m) => /Did you mean 2,400/.test(m.text)).length;
   check('details check: asked, repeated once, and never started over', times === 2 && !lost.pendingChecks && !!lost.finalEstimate, JSON.stringify([times, lost.history.slice(-3).map((m) => m.text)]));
   check('details check: it says what it kept', lost.history.some((m) => m.text === "I've kept 1,800 square feet."), JSON.stringify(lost.history.slice(-3).map((m) => m.text)));
-  setReviewerForTests(undefined);
+  setReviewerForTests(offline);
 }
 
 setLLMReaderForTests(undefined);
