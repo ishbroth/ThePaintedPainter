@@ -10,7 +10,7 @@
 import { supabase } from '../supabase';
 import type { Mismatch } from './detailsCheck';
 
-export type ReviewReason = 'abusive' | 'dismissive' | 'nonsense' | 'no_project';
+export type ReviewReason = 'abusive' | 'dismissive' | 'nonsense' | 'no_project' | 'absurd';
 
 export interface ReviewResult {
   ok: boolean;
@@ -133,7 +133,7 @@ export async function reviewWithAI(messages: string[], check?: DetailsToCheck): 
     const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('review timed out')), REVIEW_TIMEOUT_MS); });
     const { data, error } = await Promise.race([call, late]);
     if (error || !data || typeof data.ok !== 'boolean') return null;
-    return data.ok ? { ok: true, mismatches: Array.isArray(data.mismatches) ? data.mismatches : [] } : { ok: false, reason: (['abusive', 'dismissive', 'nonsense', 'no_project'] as const).includes(data.reason) ? data.reason : 'nonsense' };
+    return data.ok ? { ok: true, mismatches: Array.isArray(data.mismatches) ? data.mismatches : [] } : { ok: false, reason: (['abusive', 'dismissive', 'nonsense', 'no_project', 'absurd'] as const).includes(data.reason) ? data.reason : 'nonsense' };
   } catch {
     return null;
   } finally {
@@ -158,6 +158,8 @@ export function retryMessage(reason: ReviewReason | undefined): string {
 export function keepMessage(reason: ReviewReason | undefined, setAside: boolean): string {
   if (reason === 'abusive' && setAside) return "Hmm… let's keep this friendly. I've set that message aside, and everything else you told me is saved. Anything else to add, or say \"run it\" to get your price?";
   switch (reason) {
+    case 'absurd':
+      return "Hmm… some of those details don't sound like a real job, so I can't price it. If something came out wrong, tell me the right figure.";
     case 'abusive':
       return "Hmm… let's keep this friendly. Everything you told me is saved. Anything else to add, or say \"run it\" to try again?";
     case 'dismissive':

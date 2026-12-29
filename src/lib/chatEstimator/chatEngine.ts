@@ -57,8 +57,9 @@ import { spokenDigitsToNumbers } from './spokenDigits';
 import { readDeckDetails, isDeckTalk } from './deckDetails';
 import { readItemAnswers, itemAnswerKey } from './itemInterviews';
 import { detectFriction, type FrictionEvent } from './selfCheck';
-import { recordedDetails, usableMismatches, questionFor, keptNote, readCheckAnswer, changeFor, type Mismatch } from './detailsCheck';
+import { recordedDetails, usableMismatches, questionFor, exampleFor, keptNote, readCheckAnswer, changeFor, MAX_MISMATCHES, type Mismatch } from './detailsCheck';
 import { scrub } from './selfReview';
+import { implausible } from './plausibility';
 import { reportConversation } from './selfReview';
 
 // ===== Message / state =====
@@ -1931,7 +1932,7 @@ async function processMessage(state: ChatState, trimmed: string, customerId?: st
         history: [
           ...s.history,
           botMessage(
-            `${['Sorry, I didn\'t quite catch that one.', 'I want to be sure I get this right.', 'Just checking, I may have missed it.'][s.history.length % 3]} ${q}`.replace(/\s{2,}/g, ' '),
+            `${['Sorry, I didn\'t quite catch that one.', 'I want to be sure I get this right.', 'Just checking, I may have missed it.'][s.history.length % 3]} ${q} ${topic.example(ctxNext)}`.replace(/\s{2,}/g, ' '),
           ),
         ],
       };
@@ -1987,7 +1988,7 @@ async function processMessage(state: ChatState, trimmed: string, customerId?: st
         // when half of a two-part question was answered, just ask for the missing half instead of claiming it wasn't understood
         (retry.id === 'timeline_and_access' && (ctxNext.occupancy || ctxNext.timeline || ctxNext.startDate || ctxNext.datesFlexible)
           ? `One more thing — ${question.charAt(0).toLowerCase()}${question.slice(1)}`
-          : `Circling back — I don't think I got this one: ${question.charAt(0).toLowerCase()}${question.slice(1)}`);
+          : `Circling back — I don't think I got this one: ${question.charAt(0).toLowerCase()}${question.slice(1)} ${retry.example(ctxNext)}`);
       s = {
         ...s,
         retriedIds: [...s.retriedIds, retry.id],
@@ -2186,6 +2187,22 @@ function keepAfterReview(state: ChatState, reason: ReviewResult['reason'], setAs
   return { state: { ...state, history: [...history, { role: 'bot', text: keepMessage(reason, aside.size > 0), timestamp: Date.now() }], finalEstimate: null }, done: null };
 }
 
+/** Nothing recorded is kept and nothing earlier is priced or sent on; the chat stays on screen. */
+function startOver(state: ChatState): TurnResult {
+  const fresh = makeInitialState();
+  return {
+    state: {
+      ...fresh,
+      ctx: { ...fresh.ctx, preferredPainterId: state.ctx.preferredPainterId },
+      history: [
+        ...state.history.map((m) => (m.role === 'user' ? { ...m, setAside: true } : m)),
+        botMessage("Hmm… too much of that doesn't match up for me to give a fair price, so let's start over. What do you need painted?"),
+      ],
+    },
+    done: null,
+  };
+}
+
 let pricingListener: (() => void) | null = null;
 
 /** The chat window is told when the price is being worked out, so it can show that (the review and check take a few seconds). */
@@ -2202,7 +2219,7 @@ async function answerCheck(state: ChatState, text: string, customerId?: string):
   const answer = skipAll ? 'keep' : readCheckAnswer(item, text);
   if (answer === null) {
     if (reasked) return null;
-    const again = `Sorry, I didn't catch that. ${questionFor(state.ctx, item)} You can say yes, no, or tell me the right one.`;
+    const again = `Sorry, I didn't catch that. ${questionFor(state.ctx, item)} ${exampleFor(item)}`;
     return { state: { ...state, pendingChecks: { items, opened: openedEarlier, reasked: true }, history: [...state.history, userMsg, botMessage(again)] }, done: null };
   }
   const change = answer === 'keep' ? null : changeFor(state.ctx, item.field, answer.value);
@@ -2258,6 +2275,12 @@ async function finalizeTurn(state: ChatState, customerId?: string): Promise<Turn
   const userTurns = allUserTurns;
   let verdict = reviewLocally(userTurns.map((m) => ({ text: m.text, recognized: !!(m.ackChips && m.ackChips.length > 0) })));
   let aiApproved = false;
+  // sizes no real job has stop here, whether or not the AI review can be reached
+  const tooBig = implausible(state.ctx);
+  if (tooBig) {
+    const text = `I have ${tooBig}, which is more than I can price online. If that came out wrong, tell me the right figure.`;
+    return { state: { ...state, history: [...state.history, botMessage(text)], finalEstimate: null }, done: null };
+  }
   const recorded = recordedDetails(state.ctx);
   // (checked once: after the mismatch questions and whatever they opened, the price goes out without a second round)
   const needsCheck = !state.checkFollowUp && state.checkedDetails !== JSON.stringify(recorded);
@@ -2277,6 +2300,8 @@ async function finalizeTurn(state: ChatState, customerId?: string): Promise<Turn
   const clearJob = !!((c0.projectType || c0.selectedRooms.length > 0) && (c0.selectedRooms.length > 0 || c0.squareFeet || c0.bedroomCount || c0.furnitureItems.length > 0 || c0.doorCount || c0.interiorScope === 'whole_house' || c0.exteriorBody === 'yes' || c0.fence === 'yes' || c0.deck === 'yes' || c0.cabinets !== 'none' || c0.stairways === 'yes'));
   if (!verdict.ok && clearJob && (verdict.reason === 'dismissive' || verdict.reason === 'nonsense' || verdict.reason === 'no_project')) verdict = { ok: true };
   if (!verdict.ok) return keepAfterReview(state, verdict.reason, []);
+  // too much doesn't add up to fix one question at a time: no price, and the estimator starts over
+  if (mismatches.length > MAX_MISMATCHES) return startOver(state);
   // something recorded doesn't match what was said: ask about just that, before any price
   if (mismatches.length > 0) {
     const ask = `Before I price it, I want to check ${mismatches.length === 1 ? 'one thing' : 'a few things'}. ${questionFor(state.ctx, mismatches[0])}`;

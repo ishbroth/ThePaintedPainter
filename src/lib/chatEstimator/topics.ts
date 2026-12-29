@@ -1550,7 +1550,9 @@ export const TOPICS: Topic[] = [
         : "Timeline helps me flag rush jobs, which run a bit higher since it usually means pulling a crew off another job. Knowing if it's lived-in matters too because we have to be more careful protecting stuff.";
     },
     example: (c) => {
-      if (c.projectType === 'exterior') return "E.g., 'ASAP', 'sometime next month', or 'whenever, no rush'.";
+      // only offer what is still being asked: a chairs-only or outside job is never asked who is living there
+      if (c.projectType === 'exterior' || isStandaloneOnlyJob(c) || (c.occupancy && !hasTiming(c))) return "E.g., 'ASAP', 'sometime next month', or 'whenever, no rush'.";
+      if (!c.occupancy && hasTiming(c)) return isCommercialLike(c) ? "E.g., 'we'll be closed' or 'still open for business'." : "E.g., 'it'll be empty' or 'we'll be living there'.";
       return isCommercialLike(c)
         ? "E.g., 'ASAP, we'll be closed for it', 'next month, still open for business', or 'whenever, no rush'."
         : "E.g., 'ASAP, place is vacant', 'next month, we'll still be living there', or 'whenever, nothing urgent'.";

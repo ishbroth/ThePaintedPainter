@@ -1536,7 +1536,39 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
   for (const said of ['run it', 'hmm', 'purple monkeys']) lost = (await play([said], [], lost)).state;
   const times = lost.history.filter((m) => /Did you mean 2,400/.test(m.text)).length;
   check('details check: asked, repeated once, and never started over', times === 2 && !lost.pendingChecks && !!lost.finalEstimate, JSON.stringify([times, lost.history.slice(-3).map((m) => m.text)]));
+  check("didn't catch that: the check offers ways to answer", lost.history.some((m) => /Sorry, I didn't catch that\. .*You can say things like 'yes', 'no', or/.test(m.text)), '');
+  // a real conversation, up to the first question that offers to be answered in free words
+  let talk = (await play(['i need the inside of my house painted', 'the whole house'])).state;
+  const pending = talk.lastBotTopic!;
+  talk = (await play(['purple monkeys dancing'], [], talk)).state;
+  const reply = talk.history[talk.history.length - 1].text;
+  check("didn't catch that: the question comes with its examples", reply.includes(pending.example(talk.ctx)), `${pending.id}: ${reply}`);
   check('details check: it says what it kept', lost.history.some((m) => m.text === "I've kept 1,800 square feet."), JSON.stringify(lost.history.slice(-3).map((m) => m.text)));
+  setReviewerForTests(offline);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Fake and absurd quotes never get a price
+// ---------------------------------------------------------------------------------------------------------------------------------
+{
+  const base = { ...makeInitialContext(), projectType: 'interior' as const, interiorScope: 'whole_house' as const, bedroomCount: 3, bathroomCount: 2, squareFeet: 1800, zipCode: '91941' };
+  const run = async (ctx: EstimatorContext) => (await play(['run it'], [], { ...makeInitialState(), ctx, wrapupAsked: true, photosAsked: true })).state;
+  const last = (s: ChatState) => s.history[s.history.length - 1].text;
+  for (const [name, odd] of [['300 bedrooms', { bedroomCount: 300 }], ['900,000 square feet', { squareFeet: 900000 }], ['8 bedrooms in 300 square feet', { bedroomCount: 8, squareFeet: 300 }]] as const) {
+    const s = await run({ ...base, ...odd });
+    check(`absurd: ${name} gets no price, even with the AI review unreachable`, !s.finalEstimate && /more than I can price/.test(last(s)), last(s));
+  }
+  check('absurd: a big but real house is still priced', !!(await run({ ...base, squareFeet: 9000, bedroomCount: 7, bathroomCount: 6 })).finalEstimate);
+  setReviewerForTests(async () => ({ ok: false, reason: 'absurd' }));
+  const made = await run(base);
+  check('absurd: the AI verdict holds even when rooms and size are on record', !made.finalEstimate && /real job/.test(last(made)), last(made));
+  const many = [{ field: 'squareFeet', value: '2400' }, { field: 'bedrooms', value: '4' }, { field: 'bathrooms', value: '3' }, { field: 'zip', value: '90210' }, { field: 'walls', value: 'no' }, { field: 'trim', value: 'no' }, { field: 'ceilings', value: 'no' }, { field: 'stories', value: '2' }, { field: 'doorCount', value: '6' }];
+  const ready = { ...base, interiorWalls: 'yes', interiorTrim: 'yes', interiorCeilings: 'yes' };
+  setReviewerForTests(async () => ({ ok: true, mismatches: many.slice(0, 8) }));
+  check('mismatches: eight are asked about', !!(await run(ready)).pendingChecks);
+  setReviewerForTests(async () => ({ ok: true, mismatches: many }));
+  const over = await run(ready);
+  check('mismatches: nine means no price and a fresh start', !over.finalEstimate && !over.pendingChecks && !over.ctx.squareFeet && /start over/.test(last(over)), last(over));
   setReviewerForTests(offline);
 }
 

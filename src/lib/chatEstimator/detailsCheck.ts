@@ -18,7 +18,8 @@ export interface Mismatch {
   value: string;
 }
 
-export const MAX_MISMATCHES = 3;
+/** More mismatches than this and the chat can't be trusted: no price, start over. */
+export const MAX_MISMATCHES = 8;
 
 const NUMBERS: Record<string, { label: string; key: 'bedroomCount' | 'squareFeet' | 'stories' | 'doorCount' | 'windowCount'; min: number; max: number }> = {
   bedrooms: { label: 'bedrooms', key: 'bedroomCount', min: 0, max: 20 },
@@ -145,7 +146,7 @@ export function changeFor(ctx: EstimatorContext, field: string, value: string): 
   return null;
 }
 
-/** Only mismatches that would really change something, one per field, a few at most. */
+/** Only mismatches that would really change something, one per field. */
 export function usableMismatches(ctx: EstimatorContext, found: Mismatch[]): Mismatch[] {
   const seen = new Set<string>();
   return found
@@ -155,8 +156,7 @@ export function usableMismatches(ctx: EstimatorContext, found: Mismatch[]): Mism
       if (seen.has(id) || !changeFor(ctx, m.field, m.value)) return false;
       seen.add(id);
       return true;
-    })
-    .slice(0, MAX_MISMATCHES);
+    });
 }
 
 export function questionFor(ctx: EstimatorContext, m: Mismatch): string {
@@ -185,6 +185,13 @@ export function keptNote(ctx: EstimatorContext, m: Mismatch): string {
   if (!have) return '';
   const label = m.field === 'bathrooms' ? 'bathrooms' : NUMBERS[m.field].label;
   return `I've kept ${m.field === 'bathrooms' ? have : Number(have).toLocaleString('en-US')} ${label}.`;
+}
+
+/** Ways to answer a mismatch question, offered when the reply couldn't be read. */
+export function exampleFor(m: Mismatch): string {
+  if (m.field in SURFACES || m.field in ROOMS || m.field === 'addedWork') return "You can say things like 'yes, include it' or 'no, leave it out'.";
+  const own = m.field === 'zip' ? '91941' : m.field === 'ceilingHeight' ? "it's 9 feet" : m.field === 'bathrooms' ? 'one and a half' : m.field === 'squareFeet' ? "it's 1,600" : "it's 4";
+  return `You can say things like 'yes', 'no', or '${own}'.`;
 }
 
 const WORD_NUMBERS: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10', eleven: '11', twelve: '12' };

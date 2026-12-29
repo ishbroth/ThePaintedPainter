@@ -12,7 +12,7 @@
 //
 // POST { messages: string[],                     // the customer's replies, in order
 //        transcript?: {role, text}[], recorded?: Record<string, string> }   // both, to check the details
-//   -> { ok: true, mismatches: {field, value}[] } | { ok: false, reason: 'abusive' | 'dismissive' | 'nonsense' | 'no_project' }
+//   -> { ok: true, mismatches: {field, value}[] } | { ok: false, reason: 'abusive' | 'dismissive' | 'nonsense' | 'no_project' | 'absurd' }
 //
 // Deploy:
 //   supabase functions deploy review-conversation --no-verify-jwt
@@ -40,6 +40,8 @@ Mark it NOT ok if any of these is true:
 - "nonsense": most replies are unrelated to painting, random, contradictory in a way that makes no sense, or keyboard mashing.
 - "no_project": the replies never describe anything that could be painted (no rooms, surfaces, building or items). A very small job is a real job: one window, one door, a railing, a mailbox, a single wall or one piece of furniture is fine, even though it will be priced at a small minimum charge.
 
+- "absurd": the job described could not be real: impossible sizes or counts (a house with 90 bedrooms, a 2 million square foot home, 5,000 doors), impossible places or objects (painting the moon, a dragon's lair), or plainly made-up details meant to produce a fake quote. A large but believable job (a big house, an apartment complex, a warehouse) is real, and so is an unusual request.
+
 A normal customer can be terse, vague, unsure, mildly frustrated ("ugh, fine") or make typos, and that is OK. Only reject when it is clear this is not a real request. When in doubt, mark it ok.
 
 Always answer by calling the verdict tool.`
@@ -55,7 +57,7 @@ Only list a mismatch when the customer's own words plainly show it. When in doub
 - A rough size ("about 1,800") recorded as that number is correct.
 - Values: a number for counts and square feet, 5 digits for zip, one of standard, nine_foot, ten_plus, twelve_plus, vaulted_mixed for ceilingHeight, and yes or no (is it part of the job) for surfaces and rooms.
 - Work the customer asked to have painted that appears nowhere in the record (a fence, a deck, furniture, a fireplace...): field "addedWork", value their own short name for it, such as "the back fence". Not work they only mentioned, ruled out or declined.
-- List at most 3, the ones that change the price most.`
+- List every clear one, up to 12.`
 
 const FIELDS = ['addedWork', 'bathrooms', 'bedrooms', 'squareFeet', 'stories', 'doorCount', 'windowCount', 'zip', 'ceilingHeight', 'walls', 'ceilings', 'trim', 'doors', 'cabinets', 'closets',
   'room_living_room', 'room_kitchen', 'room_dining_room', 'room_hallway', 'room_laundry', 'room_office', 'room_bonus_room']
@@ -67,7 +69,7 @@ const VERDICT_TOOL = {
     type: 'object',
     properties: {
       ok: { type: 'boolean' },
-      reason: { type: 'string', enum: ['abusive', 'dismissive', 'nonsense', 'no_project', 'none'] },
+      reason: { type: 'string', enum: ['abusive', 'dismissive', 'nonsense', 'no_project', 'absurd', 'none'] },
       mismatches: {
         type: 'array',
         items: { type: 'object', properties: { field: { type: 'string', enum: FIELDS }, value: { type: 'string' } }, required: ['field', 'value'] },
@@ -148,7 +150,7 @@ serve(async (req: Request) => {
     const tool = data.content?.find((b: { type: string }) => b.type === 'tool_use')
     const verdict = tool?.input as { ok?: boolean; reason?: string; mismatches?: unknown } | undefined
     if (!verdict || typeof verdict.ok !== 'boolean') return json({ error: 'No verdict' }, 502)
-    return json(verdict.ok ? { ok: true, mismatches: checking && Array.isArray(verdict.mismatches) ? verdict.mismatches.slice(0, 3) : [] } : { ok: false, reason: verdict.reason && verdict.reason !== 'none' ? verdict.reason : 'nonsense' })
+    return json(verdict.ok ? { ok: true, mismatches: checking && Array.isArray(verdict.mismatches) ? verdict.mismatches.slice(0, 12) : [] } : { ok: false, reason: verdict.reason && verdict.reason !== 'none' ? verdict.reason : 'nonsense' })
   } catch (error) {
     console.error('review-conversation failed:', error)
     return json({ error: 'Review failed' }, 500)
