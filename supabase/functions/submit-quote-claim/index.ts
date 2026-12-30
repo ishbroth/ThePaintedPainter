@@ -19,7 +19,8 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4'
 import { notify } from '../_shared/notify.ts'
 import { getZipCoords, milesBetweenZips } from '../_shared/geo.ts'
-import { verifyPrice, signCancel } from '../_shared/priceToken.ts'
+import { verifyPrice, signCancel, jobDigest } from '../_shared/priceToken.ts'
+import { priceJob, buildResponseSummary } from '../_shared/priceEngine.js'
 import { evaluateAvailability, isIsoDate, overbookTier } from '../_shared/availability.ts'
 import { estimateWorkingDays } from '../_shared/duration.ts'
 import { describeTiming } from '../_shared/offers.ts'
@@ -118,13 +119,13 @@ serve(async (req: Request) => {
   try {
     const body = await req.json() as ClaimRequest
     const {
-      selectionType, selectedPainterId, guaranteedPrice, quoteZip, customer, timeline, timelineLabel, qa,
+      selectionType, selectedPainterId, guaranteedPrice, quoteZip, customer, timeline, timelineLabel,
       preferredDate, parentQuoteId, phaseLabel, photos, priceToken, timing, resumeState, resumeToken, accountPassword,
     } = body
 
     const conversation = cleanConversation(body.conversation)
-    // every job comes out of the estimator chat: no conversation, or sizes no job has, means it didn't
-    if (conversation.length === 0 || oversized(qa) || conversationRejected(conversation)) {
+    // every job comes out of the estimator chat: no conversation means it didn't
+    if (conversation.length === 0 || conversationRejected(conversation)) {
       return new Response(
         JSON.stringify({ error: "Hmm… we can't send this one to painters. Please start over and tell us about your painting project.", code: 'conversation_rejected' }),
         { status: 422, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
@@ -157,8 +158,6 @@ serve(async (req: Request) => {
       auth: { autoRefreshToken: false, persistSession: false },
     })
 
-    // The price is computed client-side (the estimate engine only exists in
-    // the browser), so the best we can do server-side is reject absurd values.
     if (typeof guaranteedPrice !== 'number' || !isFinite(guaranteedPrice) || guaranteedPrice < 100 || guaranteedPrice > MAX_GUARANTEED_PRICE) {
       return new Response(
         JSON.stringify({ error: 'Invalid price' }),
@@ -168,14 +167,16 @@ serve(async (req: Request) => {
 
     // The price must be one painter-results produced, for this painter (or the Mystery baseline) and ZIP,
     // and still within its hold time. Prices can't be edited, swapped between painters, or used late.
-    const priceCheck = await verifyPrice(selectionType === 'specific_painter' ? String(selectedPainterId) : 'mystery', guaranteedPrice, String(quoteZip ?? ''), priceToken)
-    if (priceCheck === 'expired') {
+    // The signature also covers the job details the server priced, so the job sent with the claim has to be that one.
+    const jobCtx = (resumeState as { ctx?: Record<string, unknown> } | null | undefined)?.ctx
+    const priceCheck = await verifyPrice(selectionType === 'specific_painter' ? String(selectedPainterId) : 'mystery', guaranteedPrice, String(quoteZip ?? ''), priceToken, jobCtx ? await jobDigest(jobCtx) : '')
+    if (priceCheck.status === 'expired') {
       return new Response(
         JSON.stringify({ error: 'This price has expired. Please refresh your results to see current prices.', code: 'price_expired' }),
         { status: 410, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       )
     }
-    if (priceCheck !== 'ok') {
+    if (priceCheck.status !== 'ok' || !jobCtx) {
       return new Response(
         JSON.stringify({ error: 'We couldn\'t verify that price. Please refresh your results and try again.', code: 'price_invalid' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
@@ -192,7 +193,16 @@ serve(async (req: Request) => {
       )
     }
 
-    if (!(await looksReal(conversation, qa, guaranteedPrice))) {
+    // What painters are shown (the answers and the price lines) is built here from the priced job, not taken from the browser.
+    // Items the customer took off the price are only a suggestion for the painter, so those lines are passed along as sent.
+    const priced = priceJob(jobCtx, '', 0)
+    const priceLines = [
+      ...(priced.estimate.lineItems as { description: string; amount: number }[]).map((l) => ({ description: l.description, amount: l.amount })),
+      ...(Array.isArray(body.breakdown) ? body.breakdown.filter((l) => l?.removed === true) : []),
+    ]
+    const qa = buildResponseSummary(jobCtx, { conversation, breakdown: priceLines })
+
+    if (oversized(qa) || !(await looksReal(conversation, qa, guaranteedPrice))) {
       return new Response(
         JSON.stringify({ error: "Hmm… we can't send this one to painters. Please start over and tell us about your painting project.", code: 'conversation_rejected' }),
         { status: 422, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
@@ -260,7 +270,14 @@ serve(async (req: Request) => {
       timeline: typeof timing?.timeline === 'string' ? timing!.timeline : (typeof timeline === 'string' ? timeline : null),
     }
     const durationDays = estimateWorkingDays(guaranteedPrice)
-    const resumeJson = resumeState && JSON.stringify(resumeState).length < 200_000 ? resumeState : null
+    // kept for reloading the results if the painter declines: the price in it is the server's
+    const savedState = {
+      ...(resumeState as Record<string, unknown>),
+      estimate: { ...priced.estimate, total: priceCheck.base },
+      assumptions: priced.assumptions,
+      loyaltyDiscountPercent: priceCheck.discount,
+    }
+    const resumeJson = JSON.stringify(savedState).length < 200_000 ? savedState : null
 
     type PainterRow = { id: string; user_id: string | null; email: string; company_name: string; owner_name: string; phone: string; zip_code: string; leads_paused: boolean | null; paused_until: string | null; blackout_dates: unknown }
 
@@ -325,7 +342,7 @@ serve(async (req: Request) => {
     // Create the job record
     // --------------------------------------------------------------------
     const painterPayoutAmount = Math.round(guaranteedPrice * (1 - COMMISSION_RATE) * 100) / 100
-    const breakdown = painterBreakdown(body.breakdown, painterPayoutAmount)
+    const breakdown = painterBreakdown(priceLines, painterPayoutAmount)
     const depositAmount = Math.round(guaranteedPrice * 0.10 * 100) / 100
 
     const { data: inserted, error: insertError } = await supabase
@@ -413,9 +430,7 @@ serve(async (req: Request) => {
           headers: { 'Authorization': `Bearer ${serviceRoleKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ to, type, data }),
         }).catch((err) => console.error(`${type} email failed:`, err))
-      const ownerBreakdown = Array.isArray(body.breakdown)
-        ? body.breakdown.slice(0, 60).filter((l) => l && typeof l.description === 'string' && typeof l.amount === 'number')
-        : []
+      const ownerBreakdown = priceLines.slice(0, 60).filter((l) => l && typeof l.description === 'string' && typeof l.amount === 'number')
       const cancelUrl = `${frontendUrl}/cancel-claim?token=${encodeURIComponent(await signCancel(inserted.id))}`
       await Promise.allSettled([
         sendMail(ADMIN_EMAIL(), 'no_painter_alert', {

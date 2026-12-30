@@ -18,7 +18,7 @@
 // ============================================================================
 
 import type { EstimatorContext, EstimateBreakdown, EstimateLineItem, UserResponseStyle } from '../types';
-import { calculateEstimate } from '../estimateEngine';
+import { priceJob } from '../pricing/priceJob';
 import { supabase } from '../supabase';
 import { extractAll, extractExteriorFeatures, extractCeilingHeight, extractPhotoTriggers, extractTimeline, extractPropertyType, extractAccessSignals, extractZip, extractSquareFeet, extractBedroomCount, extractBathroomCount, extractStories, readBathroomAnswer, halfBathsSaid, bathroomLabel } from './extractors';
 import { getStateFromZip } from '../zipCodeData';
@@ -30,13 +30,8 @@ import { isDenial, denialIsAboutScope, recentRecognized, recapSentence } from '.
 import { readRetraction, RETRACT_CUE } from './retractions';
 import { holdConflicts, settleConflicts } from './conflicts';
 import { extractTiming, timelineFromStart } from './dateParsing';
-import { defaultAssumptions, applyAssumptions, type Assumption } from './defaultAssumptions';
-import {
-  matchSituations,
-  stackedMultiplier,
-  stackedAddend,
-  type MatchedSituation,
-} from '../pricing/situations';
+import type { Assumption } from './defaultAssumptions';
+import { type MatchedSituation } from '../pricing/situations';
 import { classifyIntent, hasIntent, type Intent, type IntentResult } from './intents';
 import { derive, applyDerivations } from './derivation';
 import { pickNextTopic, pickRetryTopic, findTopic, metaBank, isStandaloneOnlyJob, wrapupQuestion, type Topic } from './topics';
@@ -2368,50 +2363,9 @@ function lineItemNotes(ctx: EstimatorContext, lineItems: EstimateLineItem[]): st
   return notes;
 }
 
-/**
- * A last check before pricing, for internal contradictions a single derivation rule can't see because each only looks
- * at the one message it is reading. The conversation can drift off onto a side topic (a fence, a detail) long enough
- * that a rule meant for "this is ALL they want" fires after the main job was already established, quietly erasing it
- * from the price. This catches the clearest case of that: an exterior job with the house's own size, siding or story
- * count already given can never actually be "no house body" — if it somehow got marked that way, undo it.
- */
-function reconcileContradictions(ctx: EstimatorContext): EstimatorContext {
-  if (ctx.exteriorBody === 'no' && !ctx.exteriorPartsOnly && (ctx.squareFeet != null || ctx.sidingType !== '' || ctx.stories != null)) {
-    return { ...ctx, exteriorBody: 'yes' };
-  }
-  return ctx;
-}
-
-function finalize(ctx: EstimatorContext, transcript: string, loyaltyDiscountPercent: number = 0): ChatResult {
-  ctx = reconcileContradictions(ctx);
-  const assumptions = defaultAssumptions(ctx);
-  const withAssumptions = applyAssumptions(ctx, assumptions);
-
-  const matched = matchSituations(transcript, withAssumptions);
-  const situationMultiplier = stackedMultiplier(matched);
-  const situationAddend = stackedAddend(matched);
-  const loyaltyFactor = loyaltyDiscountPercent > 0 ? 1 - loyaltyDiscountPercent / 100 : 1;
-
-  const estimate = calculateEstimate(withAssumptions);
-
-  const adjustedTotal = Math.round(estimate.total * situationMultiplier * loyaltyFactor + situationAddend);
-  const adjustedLow = Math.round(estimate.lowRange * situationMultiplier * loyaltyFactor + situationAddend);
-  const adjustedHigh = Math.round(estimate.highRange * situationMultiplier * loyaltyFactor + situationAddend);
-
-  const finalEstimate: EstimateBreakdown = {
-    ...estimate,
-    total: adjustedTotal,
-    lowRange: adjustedLow,
-    highRange: adjustedHigh,
-    multipliers: [
-      ...estimate.multipliers,
-      ...matched.map((m) => ({
-        label: `Situation: ${m.situation.title}`,
-        factor: m.situation.adjust.multiplier ?? 1,
-      })),
-      ...(loyaltyDiscountPercent > 0 ? [{ label: 'Loyalty Discount', factor: loyaltyFactor }] : []),
-    ],
-  };
+function finalize(input: EstimatorContext, transcript: string, loyaltyDiscountPercent: number = 0): ChatResult {
+  const { estimate: finalEstimate, ctx: withAssumptions, assumptions, matched } = priceJob(input, transcript, loyaltyDiscountPercent);
+  const { total: adjustedTotal, lowRange: adjustedLow, highRange: adjustedHigh } = finalEstimate;
 
   const pieces: string[] = [];
   pieces.push(

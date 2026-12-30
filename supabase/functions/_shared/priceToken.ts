@@ -1,14 +1,8 @@
 // Signed prices.
 //
-// The estimate is computed in the browser, so the server can't recompute it, but
-// it CAN make sure the price a customer claims is one our own results function
-// produced, for that painter and ZIP, and that it hasn't expired. painter-results
-// signs each painter's price (and the Mystery Painter baseline) with a secret
-// the browser never sees; submit-quote-claim refuses anything unsigned, altered
-// or past its hold time. (A tampered *estimate* can still be fed into the results
-// function itself, bounded by the $100-$250,000 range, but a price can no
-// longer be edited after the fact, swapped between painters, or used after the
-// hold expires.)
+// painter-results works the price out on the server (priceEngine.js) and signs each painter's price (and the Mystery Painter baseline) with a
+// secret the browser never sees; submit-quote-claim refuses anything unsigned, altered or past its hold time. The signature also covers the
+// job details the price was worked out from, so a price can't be moved onto a different job.
 
 const enc = new TextEncoder()
 
@@ -20,23 +14,45 @@ async function hmacHex(message: string): Promise<string> {
   return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** subject is a painter id, or 'mystery' for the baseline price. */
-export async function signPrice(subject: string, price: number, zip: string, expiresAtMs: number): Promise<string> {
-  const sig = await hmacHex(`${subject}|${Math.round(price)}|${zip}|${expiresAtMs}`)
-  return `${expiresAtMs}.${sig}`
+/** What a price was worked out from: the estimate before painters' own adjustments, the loyalty discount in it, and the job details' digest. */
+export interface PriceLock { base: number; discount: number; digest: string }
+
+/** A fingerprint of the job details, the same whatever order their keys arrive in. */
+export async function jobDigest(job: unknown): Promise<string> {
+  const stable = (v: unknown): string => {
+    if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
+    if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>
+      return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stable(o[k])}`).join(',')}}`
+    }
+    return JSON.stringify(v) ?? 'null'
+  }
+  const hash = await crypto.subtle.digest('SHA-256', enc.encode(stable(job)))
+  return Array.from(new Uint8Array(hash)).map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-export async function verifyPrice(subject: string, price: number, zip: string, token: unknown): Promise<'ok' | 'expired' | 'invalid'> {
-  if (typeof token !== 'string') return 'invalid'
-  const [expStr, sig] = token.split('.')
-  const exp = Number(expStr)
-  if (!exp || !sig) return 'invalid'
-  const expected = await hmacHex(`${subject}|${Math.round(price)}|${zip}|${exp}`)
-  if (expected.length !== sig.length) return 'invalid'
+const priceMessage = (subject: string, price: number, zip: string, expiresAtMs: number, lock: PriceLock) =>
+  `${subject}|${Math.round(price)}|${zip}|${expiresAtMs}|${lock.base}|${lock.discount}|${lock.digest}`
+
+/** subject is a painter id, or 'mystery' for the baseline price. */
+export async function signPrice(subject: string, price: number, zip: string, expiresAtMs: number, lock: PriceLock): Promise<string> {
+  return `${expiresAtMs}.${lock.base}.${lock.discount}.${await hmacHex(priceMessage(subject, price, zip, expiresAtMs, lock))}`
+}
+
+export async function verifyPrice(subject: string, price: number, zip: string, token: unknown, digest: string): Promise<{ status: 'ok'; base: number; discount: number } | { status: 'expired' | 'invalid' }> {
+  if (typeof token !== 'string') return { status: 'invalid' }
+  const parts = token.split('.')
+  // a price signed before the job details were part of the signature: the results just need refreshing
+  if (parts.length === 2) return { status: 'expired' }
+  const [exp, base, discount] = parts.slice(0, 3).map(Number)
+  const sig = parts[3]
+  if (parts.length !== 4 || !exp || !base || !isFinite(discount) || !sig) return { status: 'invalid' }
+  const expected = await hmacHex(priceMessage(subject, price, zip, exp, { base, discount, digest }))
+  if (expected.length !== sig.length) return { status: 'invalid' }
   let diff = 0
   for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ sig.charCodeAt(i)
-  if (diff !== 0) return 'invalid'
-  return Date.now() > exp ? 'expired' : 'ok'
+  if (diff !== 0) return { status: 'invalid' }
+  return Date.now() > exp ? { status: 'expired' } : { status: 'ok', base, discount }
 }
 
 // ---- cancel links ----

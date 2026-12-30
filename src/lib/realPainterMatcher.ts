@@ -102,9 +102,10 @@ export interface PainterResults {
 /**
  * Approved, available painters near the job, nearest first, each with their own signed price.
  * `resumeToken` reloads a search from a "your painter declined" email.
+ * The server works the price out itself from `ctx` and `transcript` (the same code as here); it never takes a price from the browser.
  */
-export async function fetchPainterResults(ctx: EstimatorContext, baseTotal: number, resumeToken?: string): Promise<PainterResults | null> {
-  const { data, error } = await supabase.functions.invoke('painter-results', { body: { ctx, baseTotal, resumeToken } });
+export async function fetchPainterResults(ctx: EstimatorContext, transcript: string, resumeToken?: string): Promise<PainterResults | null> {
+  const { data, error } = await supabase.functions.invoke('painter-results', { body: { ctx, transcript, resumeToken } });
   if (error || !data?.painters) {
     console.error('Failed to fetch painters:', error ?? data);
     return null;

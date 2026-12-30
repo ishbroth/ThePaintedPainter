@@ -28,7 +28,11 @@ import { parseArea, parseCount, parseDimensionPair, parseFenceAnswer, parseLinea
 import { botRepeats, collectFriction, detectFriction } from '../src/lib/chatEstimator/selfCheck.ts';
 import { buildReport, scrub, setSelfReviewEnabled } from '../src/lib/chatEstimator/selfReview.ts';
 import { defaultAssumptions } from '../src/lib/chatEstimator/defaultAssumptions.ts';
-import { fieldsForKey } from '../src/lib/priceEditing.ts';
+import { fieldsForKey, baseFromResult, buildPriceEditor } from '../src/lib/priceEditing.ts';
+// the server's bundled copy of the pricing, as the edge functions run it
+// @ts-expect-error generated JavaScript with no types
+import { priceJob as serverPrice } from '../supabase/functions/_shared/priceEngine.js';
+import { jobDigest, signPrice, verifyPrice } from '../supabase/functions/_shared/priceToken.ts';
 import { composerPrompt } from '../src/lib/promptHints.ts';
 
 setSelfReviewEnabled(false); // no network from the checks
@@ -47,6 +51,9 @@ const PAINT_QUESTION = /preference on the paint|paint in mind/i;
 
 interface Reading { patch: Partial<EstimatorContext>; intents: Intent[]; acknowledgements: string[] }
 
+/** Every price any conversation here ended in: the server has to arrive at the same ones (checked at the end). */
+const priced: NonNullable<Awaited<ReturnType<typeof handleUserMessage>>['done']>[] = [];
+
 /** Plays a conversation; `readings` are what the AI reader said about each message (omitted = rules engine only). Returns what the bot said after each message. */
 async function play(lines: string[], readings: (Reading | null)[] = [], from?: ChatState) {
   let state: ChatState = from ?? makeInitialState();
@@ -57,6 +64,7 @@ async function play(lines: string[], readings: (Reading | null)[] = [], from?: C
     const before = state.history.length;
     const r = await handleUserMessage(state, lines[i]);
     state = r.state;
+    if (r.done) priced.push(r.done);
     turns.push(state.history.slice(before + 1).map((m) => m.text).join(' || '));
   }
   return { state, turns, last: turns[turns.length - 1] };
@@ -1578,6 +1586,48 @@ async function dismissAt(setup: string[], topicWords: RegExp, dismissal = 'doesn
     check(`server limits: ${JSON.stringify(odd)} is refused at the claim`, !!oversized(summary(odd)), JSON.stringify(summary(odd)));
   }
   check('server limits: an ordinary job passes', !oversized(summary({})));
+}
+
+// The server works the price out again from the job details the browser sends, so it must land on the number the customer was shown:
+// as first priced, and after taking any room or item off.
+{
+  const wire = <T,>(v: T): T => JSON.parse(JSON.stringify(v)); // what actually arrives at the server
+  const wrong: string[] = [];
+  let compared = 0;
+  const compare = (what: string, ctx: EstimatorContext, transcript: string, shown: number, discount = 0) => {
+    compared++;
+    const got = serverPrice(wire(ctx), transcript, discount).estimate.total;
+    if (got !== shown) wrong.push(`${what}: shown ${shown}, server ${got}`);
+  };
+  for (const result of priced) {
+    const transcript = result.transcript ?? '';
+    for (const discount of [0, 5]) {
+      const base = baseFromResult({ ctx: result.ctx, transcript, loyaltyDiscountPercent: discount });
+      const view = buildPriceEditor(base, [], []);
+      compare('first price', view.current.ctx, transcript, view.current.estimate.total, discount);
+      for (const row of view.rows) {
+        const edited = buildPriceEditor(base, [], [row.key]).current;
+        compare(`without ${row.key}`, edited.ctx, transcript, edited.estimate.total, discount);
+      }
+      for (const room of view.rooms) {
+        const edited = buildPriceEditor(base, [room.key], []).current;
+        compare(`without room ${room.key}`, edited.ctx, transcript, edited.estimate.total, discount);
+      }
+    }
+  }
+  check(`server price matches the customer's on ${compared} prices from ${priced.length} conversations`, priced.length > 20 && wrong.length === 0, wrong.slice(0, 8).join('\n        '));
+
+  // a signed price holds only for the job, painter, ZIP and amount it was made for
+  (globalThis as unknown as { Deno: unknown }).Deno = { env: { get: () => 'test-secret' } };
+  const job = { zipCode: '91941', squareFeet: 1800 };
+  const lock = { base: 4500, discount: 0, digest: await jobDigest(job) };
+  const token = await signPrice('mystery', 4500, '91941', Date.now() + 60_000, lock);
+  const verify = async (price: number, sent: unknown, t = token) => (await verifyPrice('mystery', price, '91941', t, await jobDigest(sent))).status;
+  check('signed price: accepted for the job it was made for, in any key order', (await verify(4500, { squareFeet: 1800, zipCode: '91941' })) === 'ok');
+  check('signed price: a lower number is refused', (await verify(100, job)) === 'invalid');
+  check('signed price: other job details are refused', (await verify(4500, { ...job, squareFeet: 200 })) === 'invalid');
+  check('signed price: an edited base or discount is refused', (await verify(4500, job, token.replace('.4500.0.', '.100.0.'))) === 'invalid' && (await verify(4500, job, token.replace('.4500.0.', '.4500.50.'))) === 'invalid');
+  check('signed price: an old-style one asks for a refresh', (await verify(4500, job, `${Date.now() + 60_000}.abc`)) === 'expired');
 }
 
 setLLMReaderForTests(undefined);

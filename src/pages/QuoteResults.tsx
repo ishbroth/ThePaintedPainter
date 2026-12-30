@@ -144,7 +144,7 @@ const QuoteResults = () => {
   const loadResults = useCallback(() => {
     if (!liveCtx) return () => {};
     let cancelled = false;
-    fetchPainterResults(liveCtx, liveTotal, resumeTokenForFetch).then((r) => {
+    fetchPainterResults(liveCtx, state?.transcript ?? '', resumeTokenForFetch).then((r) => {
       if (cancelled) return;
       if (!r) return setResultsFailed(true);
       setResults(r);

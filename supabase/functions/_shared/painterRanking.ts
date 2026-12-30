@@ -12,7 +12,7 @@ import { estimatePainterPrice } from './painterPricing.ts'
 import { cleanExternalReviews, type ExternalReview } from './externalReviews.ts'
 import { evaluateAvailability, overbookTier, todayIso, type CustomerTiming } from './availability.ts'
 import { estimateDayRange } from './duration.ts'
-import { signPrice } from './priceToken.ts'
+import { signPrice, type PriceLock } from './priceToken.ts'
 
 // deno-lint-ignore no-explicit-any
 type Supabase = any
@@ -130,13 +130,15 @@ export async function rankPainters(
   supabaseUrl: string,
   ctx: Record<string, unknown>,
   baseTotal: number,
-  opts: { exclude?: string[]; holdUntilMs?: number; limit?: number; preferredId?: string } = {},
+  opts: { exclude?: string[]; holdUntilMs?: number; limit?: number; preferredId?: string; lock?: PriceLock } = {},
 ): Promise<RankResult> {
   const zip = String(ctx.zipCode ?? '')
   const holdUntil = opts.holdUntilMs ?? Date.now() + DEFAULT_HOLD_MS
   const duration = estimateDayRange(baseTotal)
+  // without a lock (the suggestion emails, which don't claim by token) the signed prices match no job and can't be claimed
+  const lock = opts.lock ?? { base: Math.round(baseTotal), discount: 0, digest: '' }
   // with nobody listed the Mystery Painter is simply the estimate; otherwise it is set from the listed prices once they are known (below)
-  const mysteryAt = async (price: number) => ({ price, priceToken: await signPrice('mystery', price, zip, holdUntil) })
+  const mysteryAt = async (price: number) => ({ price, priceToken: await signPrice('mystery', price, zip, holdUntil, lock) })
   const mystery = await mysteryAt(Math.round(baseTotal))
 
   const baseColumns = 'id, user_id, company_name, city, state, zip_code, service_types, external_reviews, leads_paused, paused_until, blackout_dates, crew_size, price_1br_full, price_3br_walls, price_3br_trim_doors, price_3br_ceilings, price_5br_full, price_5br_cabinets'
@@ -270,7 +272,7 @@ export async function rankPainters(
       state: p.state as string,
       distanceMiles: Math.round(distance),
       price,
-      priceToken: await signPrice(p.id as string, price, zip, holdUntil),
+      priceToken: await signPrice(p.id as string, price, zip, holdUntil, lock),
       rating: { average: r ? Math.round((r.sum / r.count) * 10) / 10 : null, count: r?.count ?? 0 },
       external: cleanExternalReviews(p.external_reviews),
       photos: photos.get(p.id as string) ?? [],
